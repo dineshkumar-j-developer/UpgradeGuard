@@ -7,7 +7,11 @@ import com.upgradeguard.github.dto.GitHubTreeResponse;
 import com.upgradeguard.github.client.GitHubClient;
 import com.upgradeguard.github.dto.GitHubFileResponse;
 import com.upgradeguard.github.dto.GitHubRepositoryResponse;
-
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -151,6 +155,7 @@ public class GitHubService {
         );
     }
 
+
     public List<BuildFileContent> getRepositoryBuildFileContents(
             String repositoryUrl,
             List<DetectedDependencyFile> detectedFiles
@@ -168,29 +173,67 @@ public class GitHubService {
         String defaultBranch =
                 repositoryDetailsResponse.defaultBranch();
 
-        List<BuildFileContent> buildFileContents = new ArrayList<>();
+        List<Callable<BuildFileContent>> tasks =
+                detectedFiles.stream()
+                        .<Callable<BuildFileContent>>map(file -> () -> {
 
-        for (DetectedDependencyFile file : detectedFiles) {
+                            String content =
+                                    gitHubClient.getRepositoryFileContent(
+                                            owner,
+                                            repository,
+                                            defaultBranch,
+                                            file.filePath()
+                                    );
 
-            String content = gitHubClient.getRepositoryFileContent(
-                    owner,
-                    repository,
-                    defaultBranch,
-                    file.filePath()
-            );
+                            return new BuildFileContent(
+                                    file.fileName(),
+                                    file.filePath(),
+                                    file.buildTool(),
+                                    file.role(),
+                                    content
+                            );
+                        })
+                        .toList();
 
-            buildFileContents.add(
-                    new BuildFileContent(
-                            file.fileName(),
-                            file.filePath(),
-                            file.buildTool(),
-                            file.role(),
-                            content
-                    )
-            );
+        List<BuildFileContent> buildFileContents =
+                new ArrayList<>();
+
+        try (ExecutorService executor =
+                     Executors.newFixedThreadPool(6)) {
+
+            List<Future<BuildFileContent>> futures =
+                    executor.invokeAll(tasks);
+
+            for (Future<BuildFileContent> future : futures) {
+
+                try {
+                    buildFileContents.add(future.get());
+
+                } catch (ExecutionException e) {
+
+                    Throwable cause = e.getCause();
+
+                    if (cause instanceof IOException ioException) {
+                        throw ioException;
+                    }
+
+                    if (cause instanceof InterruptedException) {
+                        Thread.currentThread().interrupt();
+                        throw new InterruptedException(
+                                "Build file download was interrupted."
+                        );
+                    }
+
+                    throw new IOException(
+                            "Failed to download a repository build file.",
+                            cause
+                    );
+                }
+            }
         }
 
         return buildFileContents;
     }
+
 
 }

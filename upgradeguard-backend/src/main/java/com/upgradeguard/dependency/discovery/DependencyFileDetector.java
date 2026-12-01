@@ -58,18 +58,15 @@ public class DependencyFileDetector {
     }
 
 
+
     private DependencyFileRole identifyRole(String filePath) {
 
-        String path = filePath.toLowerCase(Locale.ROOT);
+        String path = "/" + filePath.toLowerCase(Locale.ROOT) + "/";
 
-        if (!path.contains("/")) {
-            return DependencyFileRole.ROOT_BUILD;
-        }
-
-        if (path.startsWith(".github/")
-                || path.startsWith(".gitlab/")
-                || path.startsWith(".circleci/")
-                || path.startsWith(".buildkite/")) {
+        if (path.contains("/.github/")
+                || path.contains("/.gitlab/")
+                || path.contains("/.circleci/")
+                || path.contains("/.buildkite/")) {
 
             return DependencyFileRole.BUILD_INFRASTRUCTURE;
         }
@@ -91,6 +88,11 @@ public class DependencyFileDetector {
             return DependencyFileRole.EXAMPLE_PROJECT;
         }
 
+        if (!path.substring(1, path.length() - 1).contains("/")) {
+            return DependencyFileRole.ROOT_BUILD;
+        }
+
         return DependencyFileRole.MODULE_BUILD;
     }
+
 }

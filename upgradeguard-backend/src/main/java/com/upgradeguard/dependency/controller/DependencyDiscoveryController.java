@@ -1,11 +1,8 @@
 
 package com.upgradeguard.dependency.controller;
 
-import com.upgradeguard.dependency.discovery.BuildFileContent;
-import com.upgradeguard.dependency.discovery.DependencyDeclaration;
-import com.upgradeguard.dependency.discovery.DependencyDiscoveryService;
-import com.upgradeguard.dependency.discovery.DetectedDependencyFile;
-
+import com.upgradeguard.dependency.discovery.DependencyDiscoveryResult;
+import com.upgradeguard.dependency.discovery.*;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -45,13 +42,13 @@ public class DependencyDiscoveryController {
         return ResponseEntity.ok(buildFiles);
     }
     @GetMapping("/parse")
-    public ResponseEntity<List<DependencyDeclaration>> parseDependencies(
+    public ResponseEntity<DependencyDiscoveryResult> parseDependencies(
             @RequestParam String repositoryUrl
     ) throws IOException, InterruptedException {
 
-        List<DependencyDeclaration> dependencies =
+        DependencyDiscoveryResult result =
                 dependencyDiscoveryService.parseDependencies(repositoryUrl);
 
-        return ResponseEntity.ok(dependencies);
+        return ResponseEntity.ok(result);
     }
 }

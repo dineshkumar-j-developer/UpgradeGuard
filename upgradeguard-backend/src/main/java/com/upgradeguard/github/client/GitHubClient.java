@@ -1,11 +1,12 @@
 
 package com.upgradeguard.github.client;
 
-import com.upgradeguard.github.dto.GitHubTreeResponse;
-import tools.jackson.databind.json.JsonMapper;
+import com.upgradeguard.github.dto.GitHubFileResponse;
 import com.upgradeguard.github.dto.GitHubRepositoryResponse;
-
+import com.upgradeguard.github.dto.GitHubTreeResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.net.URI;
@@ -13,8 +14,6 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import com.upgradeguard.github.dto.GitHubFileResponse;
-
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
@@ -25,10 +24,28 @@ public class GitHubClient {
 
     private final HttpClient httpClient;
     private final JsonMapper jsonMapper;
+    private final String githubToken;
 
-    public GitHubClient(JsonMapper jsonMapper) {
+    public GitHubClient(
+            JsonMapper jsonMapper,
+            @Value("${github.token}") String githubToken
+    ) {
         this.httpClient = HttpClient.newHttpClient();
         this.jsonMapper = jsonMapper;
+        this.githubToken = githubToken;
+    }
+
+    // Common method for creating authenticated GitHub requests
+    private HttpRequest.Builder createRequest(
+            String url,
+            String acceptHeader
+    ) {
+        return HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .header("Authorization", "Bearer " + githubToken)
+                .header("Accept", acceptHeader)
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .GET();
     }
 
     public GitHubRepositoryResponse getRepository(
@@ -39,12 +56,10 @@ public class GitHubClient {
         String url = "https://api.github.com/repos/"
                 + owner + "/" + repository;
 
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .GET()
-                .build();
+        HttpRequest request = createRequest(
+                url,
+                "application/vnd.github+json"
+        ).build();
 
         HttpResponse<String> response = httpClient.send(
                 request,
@@ -55,6 +70,7 @@ public class GitHubClient {
             throw new IOException(
                     "GitHub API request failed with status: "
                             + response.statusCode()
+                            + ". Response: " + response.body()
             );
         }
 
@@ -72,12 +88,10 @@ public class GitHubClient {
         String url = "https://api.github.com/repos/"
                 + owner + "/" + repository + "/contents/";
 
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .GET()
-                .build();
+        HttpRequest request = createRequest(
+                url,
+                "application/vnd.github+json"
+        ).build();
 
         HttpResponse<String> response = httpClient.send(
                 request,
@@ -88,6 +102,7 @@ public class GitHubClient {
             throw new IOException(
                     "GitHub API request failed with status: "
                             + response.statusCode()
+                            + ". Response: " + response.body()
             );
         }
 
@@ -98,6 +113,7 @@ public class GitHubClient {
 
         return List.of(files);
     }
+
     public GitHubTreeResponse getRepositoryTree(
             String owner,
             String repository
@@ -120,12 +136,10 @@ public class GitHubClient {
                 + encodedBranch
                 + "?recursive=1";
 
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .GET()
-                .build();
+        HttpRequest request = createRequest(
+                url,
+                "application/vnd.github+json"
+        ).build();
 
         HttpResponse<String> response = httpClient.send(
                 request,
@@ -136,6 +150,7 @@ public class GitHubClient {
             throw new IOException(
                     "GitHub API returned status: "
                             + response.statusCode()
+                            + ". Response: " + response.body()
             );
         }
 
@@ -171,12 +186,10 @@ public class GitHubClient {
                 + encodedPath
                 + "?ref=" + encodedBranch;
 
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("Accept", "application/vnd.github.raw+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .GET()
-                .build();
+        HttpRequest request = createRequest(
+                url,
+                "application/vnd.github.raw+json"
+        ).build();
 
         HttpResponse<String> response = httpClient.send(
                 request,
@@ -187,10 +200,10 @@ public class GitHubClient {
             throw new IOException(
                     "Unable to fetch file content. GitHub API status: "
                             + response.statusCode()
+                            + ". Response: " + response.body()
             );
         }
 
         return response.body();
     }
-
 }

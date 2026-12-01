@@ -186,4 +186,76 @@ class MavenPomParserTest {
                 dependencies.get(0).version().contains("${")
         );
     }
+
+    @Test
+    void shouldResolveVersionFromDependencyManagement() throws Exception {
+
+        String pomContent = """
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+
+                <dependencyManagement>
+                    <dependencies>
+                        <dependency>
+                            <groupId>org.springframework</groupId>
+                            <artifactId>spring-core</artifactId>
+                            <version>6.2.0</version>
+                        </dependency>
+                    </dependencies>
+                </dependencyManagement>
+
+                <dependencies>
+                    <dependency>
+                        <groupId>org.springframework</groupId>
+                        <artifactId>spring-core</artifactId>
+                    </dependency>
+                </dependencies>
+
+            </project>
+            """;
+
+        List<DependencyDeclaration> dependencies =
+                parser.parse(pomContent, "pom.xml");
+
+        assertEquals(1, dependencies.size());
+
+        assertEquals(
+                "6.2.0",
+                dependencies.get(0).version()
+        );
+    }
+    @Test
+    void shouldPreferExplicitVersionOverManagedVersion() throws Exception {
+
+        String pomContent = """
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+
+                <dependencyManagement>
+                    <dependencies>
+                        <dependency>
+                            <groupId>org.example</groupId>
+                            <artifactId>example-library</artifactId>
+                            <version>2.0.0</version>
+                        </dependency>
+                    </dependencies>
+                </dependencyManagement>
+
+                <dependencies>
+                    <dependency>
+                        <groupId>org.example</groupId>
+                        <artifactId>example-library</artifactId>
+                        <version>1.5.0</version>
+                    </dependency>
+                </dependencies>
+
+            </project>
+            """;
+
+        List<DependencyDeclaration> dependencies =
+                parser.parse(pomContent, "pom.xml");
+
+        assertEquals(
+                "1.5.0",
+                dependencies.get(0).version()
+        );
+    }
 }

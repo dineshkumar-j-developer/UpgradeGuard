@@ -85,8 +85,31 @@ public class MavenPomParser {
 
             Element root = document.getDocumentElement();
 
-            Map<String, String> properties =
-                    extractProperties(root);
+
+            String projectGroupId = getChildText(root, "groupId");
+            String projectArtifactId = getChildText(root, "artifactId");
+            String projectVersion = getChildText(root, "version");
+
+            Map<String, String> properties = extractProperties(root);
+
+            if (projectGroupId != null) {
+                properties.put("project.groupId", projectGroupId);
+                properties.put("pom.groupId", projectGroupId);
+            }
+
+            if (projectArtifactId != null) {
+                properties.put("project.artifactId", projectArtifactId);
+                properties.put("pom.artifactId", projectArtifactId);
+            }
+
+            if (projectVersion != null) {
+                properties.put("project.version", projectVersion);
+                properties.put("pom.version", projectVersion);
+            }
+
+
+            Map<String, String> managedVersions =
+                    extractManagedVersions(root, properties);
 
             Element dependenciesElement =
                     getDirectChild(root, "dependencies");
@@ -132,6 +155,12 @@ public class MavenPomParser {
                 artifactId = resolveProperties(artifactId, properties);
                 version = resolveProperties(version, properties);
                 scope = resolveProperties(scope, properties);
+
+                if (version == null) {
+                    version = managedVersions.get(
+                            groupId + ":" + artifactId
+                    );
+                }
 
                 dependencies.add(
                         new DependencyDeclaration(
@@ -293,5 +322,66 @@ public class MavenPomParser {
         return localName != null
                 ? localName
                 : element.getTagName();
+    }
+
+    private Map<String, String> extractManagedVersions(
+            Element root,
+            Map<String, String> properties
+    ) {
+
+        Map<String, String> managedVersions = new HashMap<>();
+
+        Element dependencyManagement =
+                getDirectChild(root, "dependencyManagement");
+
+        if (dependencyManagement == null) {
+            return managedVersions;
+        }
+
+        Element dependencies =
+                getDirectChild(dependencyManagement, "dependencies");
+
+        if (dependencies == null) {
+            return managedVersions;
+        }
+
+        NodeList children = dependencies.getChildNodes();
+
+        for (int i = 0; i < children.getLength(); i++) {
+
+            Node node = children.item(i);
+
+            if (!(node instanceof Element dependencyElement)) {
+                continue;
+            }
+
+            if (!"dependency".equals(getElementName(dependencyElement))) {
+                continue;
+            }
+
+            String groupId =
+                    getChildText(dependencyElement, "groupId");
+
+            String artifactId =
+                    getChildText(dependencyElement, "artifactId");
+
+            String version =
+                    getChildText(dependencyElement, "version");
+
+            if (groupId == null || artifactId == null || version == null) {
+                continue;
+            }
+
+            groupId = resolveProperties(groupId, properties);
+            artifactId = resolveProperties(artifactId, properties);
+            version = resolveProperties(version, properties);
+
+            managedVersions.put(
+                    groupId + ":" + artifactId,
+                    version
+            );
+        }
+
+        return managedVersions;
     }
 }
