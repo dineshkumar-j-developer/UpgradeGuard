@@ -2,6 +2,7 @@
 package com.upgradeguard.dependency.controller;
 
 import com.upgradeguard.dependency.discovery.BuildFileContent;
+import com.upgradeguard.dependency.discovery.DependencyDeclaration;
 import com.upgradeguard.dependency.discovery.DependencyDiscoveryService;
 import com.upgradeguard.dependency.discovery.DetectedDependencyFile;
 
@@ -42,5 +43,15 @@ public class DependencyDiscoveryController {
                 dependencyDiscoveryService.discoverBuildFiles(repositoryUrl);
 
         return ResponseEntity.ok(buildFiles);
+    }
+    @GetMapping("/parse")
+    public ResponseEntity<List<DependencyDeclaration>> parseDependencies(
+            @RequestParam String repositoryUrl
+    ) throws IOException, InterruptedException {
+
+        List<DependencyDeclaration> dependencies =
+                dependencyDiscoveryService.parseDependencies(repositoryUrl);
+
+        return ResponseEntity.ok(dependencies);
     }
 }
