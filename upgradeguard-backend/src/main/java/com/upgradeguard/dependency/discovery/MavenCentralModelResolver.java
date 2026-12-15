@@ -33,6 +33,7 @@ public class MavenCentralModelResolver
     private final HttpClient httpClient;
 
     private final List<Path> temporaryFiles;
+
     public MavenCentralModelResolver() {
         this(new ArrayList<>());
     }

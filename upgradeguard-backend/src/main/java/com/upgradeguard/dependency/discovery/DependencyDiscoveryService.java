@@ -2,14 +2,17 @@
 package com.upgradeguard.dependency.discovery;
 
 import com.upgradeguard.github.dto.GitHubTreeResponse;
+import com.upgradeguard.github.dto.RepositorySnapshot;
 import com.upgradeguard.github.service.GitHubService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
-
+import com.upgradeguard.dependency.gradle.GradleDependencyParser;
+import java.util.List;
 @Service
 public class DependencyDiscoveryService {
 
@@ -19,19 +22,32 @@ public class DependencyDiscoveryService {
     private final GitHubService gitHubService;
     private final DependencyFileDetector dependencyFileDetector;
     private final MavenEffectiveModelBuilder mavenEffectiveModelBuilder;
+    private final GradleDependencyParser gradleDependencyParser;
 
     public DependencyDiscoveryService(
             GitHubService gitHubService,
             DependencyFileDetector dependencyFileDetector,
-            MavenEffectiveModelBuilder mavenEffectiveModelBuilder
+            MavenEffectiveModelBuilder mavenEffectiveModelBuilder,
+            GradleDependencyParser gradleDependencyParser
     ) {
         this.gitHubService = gitHubService;
         this.dependencyFileDetector = dependencyFileDetector;
         this.mavenEffectiveModelBuilder = mavenEffectiveModelBuilder;
+        this.gradleDependencyParser = gradleDependencyParser;
     }
 
     public List<DetectedDependencyFile> discover(
             String repositoryUrl
+    ) throws IOException, InterruptedException {
+
+        RepositorySnapshot snapshot =
+                gitHubService.getRepositorySnapshot(repositoryUrl);
+
+        return discover(snapshot);
+    }
+
+    public List<DetectedDependencyFile> discover(
+            RepositorySnapshot snapshot
     ) throws IOException, InterruptedException {
 
         long start = System.nanoTime();
@@ -39,7 +55,7 @@ public class DependencyDiscoveryService {
         log.info("Starting repository tree retrieval");
 
         GitHubTreeResponse repositoryTree =
-                gitHubService.getRepositoryTree(repositoryUrl);
+                gitHubService.getRepositoryTree(snapshot);
 
         log.info(
                 "Repository tree retrieved in {} ms",
@@ -76,8 +92,11 @@ public class DependencyDiscoveryService {
 
         log.info("Starting build file discovery");
 
+        RepositorySnapshot snapshot =
+                gitHubService.getRepositorySnapshot(repositoryUrl);
+
         List<DetectedDependencyFile> detectedFiles =
-                discover(repositoryUrl);
+                discover(snapshot);
         log.info(
                 "Detected Maven files: {}",
                 detectedFiles.stream()
@@ -105,15 +124,22 @@ public class DependencyDiscoveryService {
                         .filter(file -> file.role() == DependencyFileRole.EXAMPLE_PROJECT)
                         .count()
         );
+        log.info(
+                "Excluded documentation: {}",
+                detectedFiles.stream()
+                        .filter(file ->
+                                file.role() == DependencyFileRole.DOCUMENTATION)
+                        .count()
+        );
         List<DetectedDependencyFile> relevantFiles =
                 detectedFiles.stream()
                         .filter(file ->
-                                file.buildTool() == BuildTool.MAVEN
-                                        && (file.role() == DependencyFileRole.ROOT_BUILD
+                                (file.role() == DependencyFileRole.ROOT_BUILD
                                         || file.role() == DependencyFileRole.MODULE_BUILD)
-                                        && !file.filePath().equals(
+                                        && !(file.buildTool() == BuildTool.MAVEN
+                                        && file.filePath().equals(
                                         "build-plugin/spring-boot-maven-plugin/src/intTest/projects/aot-module-info/pom.xml"
-                                )
+                                ))
                         )
                         .toList();
 
@@ -128,7 +154,7 @@ public class DependencyDiscoveryService {
 
         List<BuildFileContent> buildFiles =
                 gitHubService.getRepositoryBuildFileContents(
-                        repositoryUrl,
+                        snapshot,
                         relevantFiles
                 );
 
@@ -150,38 +176,36 @@ public class DependencyDiscoveryService {
             String repositoryUrl
     ) throws IOException, InterruptedException {
 
-        long totalStart = System.nanoTime();
-
-        log.info("Starting dependency discovery pipeline");
-
         List<BuildFileContent> buildFiles =
                 discoverBuildFiles(repositoryUrl);
 
-        log.info(
-                "Starting Maven effective model building for {} build files",
-                buildFiles.size()
+        // Parse Maven dependencies.
+        DependencyDiscoveryResult mavenResult =
+                mavenEffectiveModelBuilder.buildWithDiagnostics(buildFiles);
+
+        List<DependencyDeclaration> allDependencies =
+                new ArrayList<>(mavenResult.dependencies());
+
+        List<DiscoveryDiagnostic> allDiagnostics =
+                new ArrayList<>(mavenResult.diagnostics());
+
+        // Parse Gradle dependencies.
+        for (BuildFileContent buildFile : buildFiles) {
+
+            if (buildFile.buildTool() == BuildTool.GRADLE
+                    || buildFile.buildTool() == BuildTool.GRADLE_KOTLIN) {
+
+                List<DependencyDeclaration> gradleDependencies =
+                        gradleDependencyParser.parse(buildFile);
+
+                allDependencies.addAll(gradleDependencies);
+            }
+        }
+
+        return new DependencyDiscoveryResult(
+                List.copyOf(allDependencies),
+                List.copyOf(allDiagnostics)
         );
-
-        long modelStart = System.nanoTime();
-
-        DependencyDiscoveryResult result =
-                mavenEffectiveModelBuilder.buildWithDiagnostics(
-                        buildFiles
-                );
-
-        log.info(
-                "Maven model building completed in {} ms",
-                elapsedMs(modelStart)
-        );
-
-        log.info(
-                "Discovery completed. Dependencies: {}, Diagnostics: {}, Total time: {} ms",
-                result.dependencies().size(),
-                result.diagnostics().size(),
-                elapsedMs(totalStart)
-        );
-
-        return result;
     }
 
     private long elapsedMs(long startTime) {

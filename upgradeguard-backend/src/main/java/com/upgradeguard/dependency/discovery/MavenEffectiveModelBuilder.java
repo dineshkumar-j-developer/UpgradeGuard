@@ -15,8 +15,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -40,7 +42,8 @@ public class MavenEffectiveModelBuilder {
             // Reconstruct the repository's Maven POM directory structure.
             for (BuildFileContent buildFile : mavenFiles) {
 
-                Path relativePath = Path.of(buildFile.filePath()).normalize();
+                Path relativePath =
+                        Path.of(buildFile.filePath()).normalize();
 
                 if (relativePath.isAbsolute()
                         || relativePath.startsWith("..")) {
@@ -89,9 +92,11 @@ public class MavenEffectiveModelBuilder {
                     Path pomFile = temporaryRepository.resolve(relativePath);
 
                     List<DependencyDeclaration> dependencies =
-                            buildPom(pomFile.toFile(),
+                            buildPom(
+                                    pomFile.toFile(),
                                     buildFile.filePath(),
-                                    resolver);
+                                    resolver
+                            );
 
                     allDependencies.addAll(dependencies);
                 }
@@ -133,7 +138,6 @@ public class MavenEffectiveModelBuilder {
         }
     }
 
-
     private List<DependencyDeclaration> buildPom(
             File pomFile,
             String sourceFile,
@@ -160,6 +164,7 @@ public class MavenEffectiveModelBuilder {
 
             return convertDependencies(
                     result.getEffectiveModel(),
+                    result.getRawModel(),
                     sourceFile
             );
 
@@ -167,20 +172,26 @@ public class MavenEffectiveModelBuilder {
 
             ModelBuildingResult partialResult = e.getResult();
 
+
             if (partialResult == null) {
                 throw new IOException(
-                        "Unable to build effective Maven POM: " + sourceFile,
+                        "Unable to build Maven POM: " + sourceFile,
                         e
                 );
             }
 
-            Model partialModel = partialResult.getEffectiveModel();
+            Model effectiveModel = partialResult.getEffectiveModel();
+            Model rawModel = partialResult.getRawModel();
 
-            if (partialModel == null) {
-                partialModel = partialResult.getRawModel();
+            if (effectiveModel == null) {
+                effectiveModel = rawModel;
             }
 
-            if (partialModel == null) {
+            if (rawModel == null) {
+                rawModel = effectiveModel;
+            }
+
+            if (effectiveModel == null) {
                 throw new IOException(
                         "Unable to extract dependencies from Maven POM: "
                                 + sourceFile,
@@ -188,19 +199,33 @@ public class MavenEffectiveModelBuilder {
                 );
             }
 
-            return convertDependencies(partialModel, sourceFile);
+            return convertDependencies(
+                    effectiveModel,
+                    rawModel,
+                    sourceFile
+            );
         }
     }
 
     private List<DependencyDeclaration> convertDependencies(
-            Model model,
+            Model effectiveModel,
+            Model rawModel,
             String sourceFile
     ) {
 
         List<DependencyDeclaration> dependencies =
                 new ArrayList<>();
 
-        for (Dependency dependency : model.getDependencies()) {
+        for (Dependency dependency : effectiveModel.getDependencies()) {
+
+            boolean declaredInCurrentPom =
+                    rawModel.getDependencies().stream()
+                            .anyMatch(rawDependency ->
+                                    sameDependency(
+                                            rawDependency,
+                                            dependency
+                                    )
+                            );
 
             dependencies.add(
                     new DependencyDeclaration(
@@ -211,7 +236,10 @@ public class MavenEffectiveModelBuilder {
                                     ? "compile"
                                     : dependency.getScope(),
                             dependency.isOptional(),
-                            sourceFile
+                            sourceFile,
+                            declaredInCurrentPom
+                                    ? "DIRECT"
+                                    : "INHERITED"
                     )
             );
         }
@@ -219,6 +247,106 @@ public class MavenEffectiveModelBuilder {
         return dependencies;
     }
 
+    private List<ManagedDependency> convertManagedDependencies(
+            ModelBuildingResult result,
+            String sourceFile
+    ) {
+        Model effectiveModel = result.getEffectiveModel();
+        Model rawModel = result.getRawModel();
+
+        List<ManagedDependency> managedDependencies =
+                new ArrayList<>();
+
+        if (effectiveModel.getDependencyManagement() == null) {
+            return managedDependencies;
+        }
+
+        List<Dependency> rawManagedDependencies =
+                rawModel.getDependencyManagement() == null
+                        ? List.of()
+                        : rawModel.getDependencyManagement().getDependencies();
+
+        for (Dependency dependency :
+                effectiveModel.getDependencyManagement().getDependencies()) {
+
+            boolean declaredInCurrentPom =
+                    rawManagedDependencies.stream()
+                            .anyMatch(rawDependency ->
+                                    sameDependency(rawDependency, dependency)
+                            );
+
+            managedDependencies.add(
+                    new ManagedDependency(
+                            dependency.getGroupId(),
+                            dependency.getArtifactId(),
+                            dependency.getVersion(),
+                            dependency.getScope(),
+                            dependency.isOptional(),
+                            sourceFile,
+                            declaredInCurrentPom
+                                    ? "DIRECT"
+                                    : "INHERITED",
+                            "UNKNOWN"
+                    )
+            );
+        }
+
+        return managedDependencies;
+    }
+
+    private List<ImportedBom> convertImportedBoms(
+            Model rawModel,
+            String sourceFile
+    ) {
+        List<ImportedBom> importedBoms = new ArrayList<>();
+
+        if (rawModel.getDependencyManagement() == null) {
+            return importedBoms;
+        }
+
+        for (Dependency dependency :
+                rawModel.getDependencyManagement().getDependencies()) {
+
+            if ("pom".equals(dependency.getType())
+                    && "import".equals(dependency.getScope())) {
+
+                importedBoms.add(
+                        new ImportedBom(
+                                sourceFile,
+                                dependency.getGroupId(),
+                                dependency.getArtifactId(),
+                                dependency.getVersion()
+                        )
+                );
+            }
+        }
+
+        return importedBoms;
+    }
+
+
+
+    private boolean sameDependency(
+            Dependency first,
+            Dependency second
+    ) {
+        return Objects.equals(
+                first.getGroupId(),
+                second.getGroupId()
+        )
+                && Objects.equals(
+                first.getArtifactId(),
+                second.getArtifactId()
+        )
+                && Objects.equals(
+                first.getType(),
+                second.getType()
+        )
+                && Objects.equals(
+                first.getClassifier(),
+                second.getClassifier()
+        );
+    }
 
     private void deleteDirectory(Path directory) throws IOException {
 
@@ -228,7 +356,7 @@ public class MavenEffectiveModelBuilder {
 
         try (Stream<Path> paths = Files.walk(directory)) {
             for (Path path : paths.sorted(
-                    java.util.Comparator.reverseOrder()
+                    Comparator.reverseOrder()
             ).toList()) {
                 Files.deleteIfExists(path);
             }
@@ -290,7 +418,10 @@ public class MavenEffectiveModelBuilder {
 
             List<DiscoveryDiagnostic> allDiagnostics =
                     new ArrayList<>();
-
+            List<ManagedDependency> allManagedDependencies =
+                    new ArrayList<>();
+            List<ImportedBom> allImportedBoms =
+                    new ArrayList<>();
             try (MavenCentralModelResolver resolver =
                          new MavenCentralModelResolver()) {
 
@@ -316,7 +447,10 @@ public class MavenEffectiveModelBuilder {
 
                         allDependencies.addAll(pomResult.dependencies());
                         allDiagnostics.addAll(pomResult.diagnostics());
-
+                        allManagedDependencies.addAll(pomResult.managedDependencies());
+                        allImportedBoms.addAll(
+                                pomResult.importedBoms()
+                        );
                     } catch (IOException e) {
 
                         allDiagnostics.add(
@@ -332,7 +466,9 @@ public class MavenEffectiveModelBuilder {
 
             return new DependencyDiscoveryResult(
                     List.copyOf(allDependencies),
-                    List.copyOf(allDiagnostics)
+                    List.copyOf(allDiagnostics),
+                    List.copyOf(allManagedDependencies),
+                    List.copyOf(allImportedBoms)
             );
 
         } finally {
@@ -364,15 +500,39 @@ public class MavenEffectiveModelBuilder {
                             .newInstance()
                             .build(request);
 
+
+            if (result.getEffectiveModel().getDependencyManagement() != null) {
+                for (Dependency dependency :
+                        result.getEffectiveModel()
+                                .getDependencyManagement()
+                                .getDependencies()) {
+
+
+                }
+            }
+
             List<DependencyDeclaration> dependencies =
                     convertDependencies(
                             result.getEffectiveModel(),
+                            result.getRawModel(),
+                            sourceFile
+                    );
+            List<ManagedDependency> managedDependencies =
+                    convertManagedDependencies(
+                            result,
+                            sourceFile
+                    );
+            List<ImportedBom> importedBoms =
+                    convertImportedBoms(
+                            result.getRawModel(),
                             sourceFile
                     );
 
             return new DependencyDiscoveryResult(
                     dependencies,
-                    List.of()
+                    List.of(),
+                    managedDependencies,
+                    importedBoms
             );
 
         } catch (ModelBuildingException e) {
@@ -386,13 +546,18 @@ public class MavenEffectiveModelBuilder {
                 );
             }
 
-            Model partialModel = partialResult.getEffectiveModel();
+            Model effectiveModel = partialResult.getEffectiveModel();
+            Model rawModel = partialResult.getRawModel();
 
-            if (partialModel == null) {
-                partialModel = partialResult.getRawModel();
+            if (effectiveModel == null) {
+                effectiveModel = rawModel;
             }
 
-            if (partialModel == null) {
+            if (rawModel == null) {
+                rawModel = effectiveModel;
+            }
+
+            if (effectiveModel == null) {
                 throw new IOException(
                         "Unable to extract dependencies from Maven POM: "
                                 + sourceFile,
@@ -401,8 +566,22 @@ public class MavenEffectiveModelBuilder {
             }
 
             List<DependencyDeclaration> dependencies =
-                    convertDependencies(partialModel, sourceFile);
+                    convertDependencies(
+                            effectiveModel,
+                            rawModel,
+                            sourceFile
+                    );
+            List<ManagedDependency> managedDependencies =
+                    convertManagedDependencies(
+                            partialResult,
+                            sourceFile
+                    );
 
+            List<ImportedBom> importedBoms =
+                    convertImportedBoms(
+                            rawModel,
+                            sourceFile
+                    );
             DiscoveryDiagnostic diagnostic =
                     new DiscoveryDiagnostic(
                             sourceFile,
@@ -414,7 +593,9 @@ public class MavenEffectiveModelBuilder {
 
             return new DependencyDiscoveryResult(
                     dependencies,
-                    List.of(diagnostic)
+                    List.of(diagnostic),
+                    managedDependencies,
+                    importedBoms
             );
         }
     }

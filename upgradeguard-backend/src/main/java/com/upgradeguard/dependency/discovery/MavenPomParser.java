@@ -169,7 +169,8 @@ public class MavenPomParser {
                                 version,
                                 scope == null ? "compile" : scope,
                                 Boolean.parseBoolean(optional),
-                                sourceFile
+                                sourceFile,
+                                "DIRECT"
                         )
                 );
             }

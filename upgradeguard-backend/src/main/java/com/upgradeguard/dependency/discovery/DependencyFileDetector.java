@@ -58,7 +58,6 @@ public class DependencyFileDetector {
     }
 
 
-
     private DependencyFileRole identifyRole(String filePath) {
 
         String path = "/" + filePath.toLowerCase(Locale.ROOT) + "/";
@@ -82,10 +81,21 @@ public class DependencyFileDetector {
         }
 
         if (path.contains("/examples/")
+                || path.contains("-examples/")
                 || path.contains("/samples/")
-                || path.contains("/demo/")) {
+                || path.contains("-samples/")
+                || path.contains("/demo/")
+                || path.contains("-demo/")) {
 
             return DependencyFileRole.EXAMPLE_PROJECT;
+        }
+
+        if (path.contains("/docs/")
+                || path.contains("-docs/")
+                || path.contains("/documentation/")
+                || path.contains("-documentation/")) {
+
+            return DependencyFileRole.DOCUMENTATION;
         }
 
         if (!path.substring(1, path.length() - 1).contains("/")) {

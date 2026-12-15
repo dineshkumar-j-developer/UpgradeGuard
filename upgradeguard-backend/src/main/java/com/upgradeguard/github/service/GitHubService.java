@@ -12,12 +12,19 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+
+import com.upgradeguard.github.dto.RepositorySnapshot;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 @Service
 public class GitHubService {
@@ -102,6 +109,12 @@ public class GitHubService {
 
         return gitHubClient.getRepositoryTree(owner, repository);
     }
+    public GitHubTreeResponse getRepositoryTree(
+            RepositorySnapshot snapshot
+    ) throws IOException, InterruptedException {
+
+        return gitHubClient.getRepositoryTree(snapshot);
+    }
 
     private String[] extractRepositoryDetails(String repositoryUrl) {
 
@@ -157,33 +170,51 @@ public class GitHubService {
 
 
     public List<BuildFileContent> getRepositoryBuildFileContents(
-            String repositoryUrl,
+            RepositorySnapshot snapshot,
             List<DetectedDependencyFile> detectedFiles
     ) throws IOException, InterruptedException {
 
-        String[] repositoryDetails =
-                extractRepositoryDetails(repositoryUrl);
 
-        String owner = repositoryDetails[0];
-        String repository = repositoryDetails[1];
 
-        GitHubRepositoryResponse repositoryDetailsResponse =
-                gitHubClient.getRepository(owner, repository);
+        String owner = snapshot.owner();
+        String repository = snapshot.repository();
+        String commitSha = snapshot.commitSha();
 
-        String defaultBranch =
-                repositoryDetailsResponse.defaultBranch();
+
+
+
 
         List<Callable<BuildFileContent>> tasks =
                 detectedFiles.stream()
                         .<Callable<BuildFileContent>>map(file -> () -> {
 
-                            String content =
-                                    gitHubClient.getRepositoryFileContent(
-                                            owner,
-                                            repository,
-                                            defaultBranch,
-                                            file.filePath()
-                                    );
+                            String cacheKey = (
+                                    owner + "/" + repository
+                                            + "/" + commitSha
+                                            + "/" + file.filePath()
+                            ).toLowerCase(java.util.Locale.ROOT);
+
+                            String content = getCachedBuildFile(cacheKey);
+
+                            if (content != null) {
+
+                                System.out.println(
+                                        "Build file cache hit: " + file.filePath()
+                                );
+
+                            } else {
+
+                                content = gitHubClient.getRepositoryFileContent(
+                                        owner,
+                                        repository,
+                                        commitSha,
+                                        file.filePath()
+                                );
+
+                                cacheBuildFile(cacheKey, content);
+
+
+                            }
 
                             return new BuildFileContent(
                                     file.fileName(),
@@ -235,5 +266,83 @@ public class GitHubService {
         return buildFileContents;
     }
 
+    private record CachedBuildFile(
+            String content,
+            Instant cachedAt,
+            Instant expiresAt
+    ) {
+    }
 
+    private static final int MAX_CACHE_ENTRIES = 100;
+
+    private static final Duration CACHE_TTL =
+            Duration.ofMinutes(10);
+
+    private final ConcurrentMap<String, CachedBuildFile> buildFileCache =
+            new ConcurrentHashMap<>();
+
+    private String getCachedBuildFile(String cacheKey) {
+
+        CachedBuildFile cached = buildFileCache.get(cacheKey);
+
+        if (cached == null) {
+            return null;
+        }
+
+        if (Instant.now().isAfter(cached.expiresAt())) {
+            buildFileCache.remove(cacheKey, cached);
+            return null;
+        }
+
+        return cached.content();
+    }
+    private synchronized void cacheBuildFile(
+            String cacheKey,
+            String content
+    ) {
+
+        Instant now = Instant.now();
+
+        buildFileCache.entrySet().removeIf(
+                entry -> now.isAfter(entry.getValue().expiresAt())
+        );
+
+        if (!buildFileCache.containsKey(cacheKey)
+                && buildFileCache.size() >= MAX_CACHE_ENTRIES) {
+
+            String oldestKey = buildFileCache.entrySet()
+                    .stream()
+                    .min((first, second) ->
+                            first.getValue().cachedAt()
+                                    .compareTo(second.getValue().cachedAt())
+                    )
+                    .map(Map.Entry::getKey)
+                    .orElse(null);
+
+            if (oldestKey != null) {
+                buildFileCache.remove(oldestKey);
+            }
+        }
+
+        buildFileCache.put(
+                cacheKey,
+                new CachedBuildFile(
+                        content,
+                        now,
+                        now.plus(CACHE_TTL)
+                )
+        );
+    }
+    public RepositorySnapshot getRepositorySnapshot(
+            String repositoryUrl
+    ) throws IOException, InterruptedException {
+
+        String[] repositoryDetails =
+                extractRepositoryDetails(repositoryUrl);
+
+        return gitHubClient.getRepositorySnapshot(
+                repositoryDetails[0],
+                repositoryDetails[1]
+        );
+    }
 }

@@ -6,7 +6,8 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
-
+import java.io.IOException;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 class MavenEffectiveModelBuilderTest {
 
     private final MavenEffectiveModelBuilder modelBuilder =
@@ -58,49 +59,92 @@ class MavenEffectiveModelBuilderTest {
     }
 
     @Test
-    void shouldResolveDependencyVersionFromImportedBom()
-            throws Exception {
+    void shouldResolveDependencyVersionFromImportedBom() throws Exception {
 
         String pom = """
-                <project xmlns="http://maven.apache.org/POM/4.0.0">
+        <project xmlns="http://maven.apache.org/POM/4.0.0">
 
-                    <modelVersion>4.0.0</modelVersion>
+            <modelVersion>4.0.0</modelVersion>
 
-                    <groupId>com.example</groupId>
-                    <artifactId>bom-test</artifactId>
-                    <version>1.0.0</version>
+            <groupId>com.example</groupId>
+            <artifactId>bom-test</artifactId>
+            <version>1.0.0</version>
 
-                    <dependencyManagement>
-                        <dependencies>
-                            <dependency>
-                                <groupId>com.fasterxml.jackson</groupId>
-                                <artifactId>jackson-bom</artifactId>
-                                <version>2.18.2</version>
-                                <type>pom</type>
-                                <scope>import</scope>
-                            </dependency>
-                        </dependencies>
-                    </dependencyManagement>
+            <dependencyManagement>
+                <dependencies>
+                    <dependency>
+                        <groupId>com.fasterxml.jackson</groupId>
+                        <artifactId>jackson-bom</artifactId>
+                        <version>2.18.2</version>
+                        <type>pom</type>
+                        <scope>import</scope>
+                    </dependency>
+                </dependencies>
+            </dependencyManagement>
 
-                    <dependencies>
-                        <dependency>
-                            <groupId>com.fasterxml.jackson.core</groupId>
-                            <artifactId>jackson-databind</artifactId>
-                        </dependency>
-                    </dependencies>
+            <dependencies>
+                <dependency>
+                    <groupId>com.fasterxml.jackson.core</groupId>
+                    <artifactId>jackson-databind</artifactId>
+                </dependency>
+            </dependencies>
 
-                </project>
-                """;
+        </project>
+        """;
 
-        List<DependencyDeclaration> dependencies =
-                modelBuilder.build(pom, "pom.xml");
+        DependencyDiscoveryResult result =
+                modelBuilder.buildWithDiagnostics(
+                        List.of(
+                                new BuildFileContent(
+                                        "pom.xml",
+                                        "pom.xml",
+                                        BuildTool.MAVEN,
+                                        DependencyFileRole.ROOT_BUILD,
+                                        pom
+                                )
+                        )
+                );
 
-        DependencyDeclaration dependency = dependencies.stream()
-                .filter(d -> d.artifactId().equals("jackson-databind"))
-                .findFirst()
-                .orElseThrow();
+        // Verify the actual dependency version.
+        DependencyDeclaration dependency =
+                result.dependencies().stream()
+                        .filter(d ->
+                                d.artifactId().equals("jackson-databind")
+                        )
+                        .findFirst()
+                        .orElseThrow();
 
         assertEquals("2.18.2", dependency.version());
+
+        // Verify the BOM-managed dependency.
+        ManagedDependency managedDependency =
+                result.managedDependencies().stream()
+                        .filter(d ->
+                                d.artifactId().equals("jackson-databind")
+                        )
+                        .findFirst()
+                        .orElseThrow();
+
+        assertEquals("2.18.2", managedDependency.version());
+
+        // Verify the imported BOM.
+        ImportedBom importedBom =
+                result.importedBoms().stream()
+                        .filter(bom ->
+                                bom.artifactId().equals("jackson-bom")
+                        )
+                        .findFirst()
+                        .orElseThrow();
+
+        assertEquals("pom.xml", importedBom.importingPom());
+        assertEquals(
+                "com.fasterxml.jackson",
+                importedBom.groupId()
+        );
+        assertEquals("jackson-bom", importedBom.artifactId());
+        assertEquals("2.18.2", importedBom.version());
+
+        assertEquals(1, result.importedBoms().size());
     }
 
     @Test
@@ -417,5 +461,266 @@ class MavenEffectiveModelBuilderTest {
                 diagnostic.message().contains("partial model")
         );
     }
+
+    @Test
+    void shouldClassifyParentDependencyAsInheritedInChildPom() throws IOException {
+
+        String parentPom = """
+            <project xmlns="http://maven.apache.org/POM/4.0.0"
+                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                     https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+                <modelVersion>4.0.0</modelVersion>
+
+                <groupId>com.example</groupId>
+                <artifactId>parent-project</artifactId>
+                <version>1.0.0</version>
+                <packaging>pom</packaging>
+
+                <dependencies>
+                    <dependency>
+                        <groupId>org.junit.jupiter</groupId>
+                        <artifactId>junit-jupiter</artifactId>
+                        <version>5.14.4</version>
+                        <scope>test</scope>
+                    </dependency>
+                </dependencies>
+
+            </project>
+            """;
+
+        String childPom = """
+            <project xmlns="http://maven.apache.org/POM/4.0.0"
+                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                     https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+                <modelVersion>4.0.0</modelVersion>
+
+                <parent>
+                    <groupId>com.example</groupId>
+                    <artifactId>parent-project</artifactId>
+                    <version>1.0.0</version>
+                    <relativePath>../pom.xml</relativePath>
+                </parent>
+
+                <artifactId>child-module</artifactId>
+
+            </project>
+            """;
+
+        List<BuildFileContent> buildFiles = List.of(
+
+                new BuildFileContent(
+                        "pom.xml",
+                        "pom.xml",
+                        BuildTool.MAVEN,
+                        DependencyFileRole.ROOT_BUILD,
+                        parentPom
+                ),
+
+                new BuildFileContent(
+                        "pom.xml",
+                        "child/pom.xml",
+                        BuildTool.MAVEN,
+                        DependencyFileRole.MODULE_BUILD,
+                        childPom
+                )
+        );
+
+        List<DependencyDeclaration> dependencies =
+                modelBuilder.build(buildFiles);
+
+        DependencyDeclaration inheritedDependency =
+                dependencies.stream()
+                        .filter(dependency ->
+                                dependency.sourceFile().equals("child/pom.xml")
+                        )
+                        .filter(dependency ->
+                                dependency.artifactId().equals("junit-jupiter")
+                        )
+                        .findFirst()
+                        .orElseThrow();
+
+        assertEquals("INHERITED", inheritedDependency.declarationType());
+        assertEquals("5.14.4", inheritedDependency.version());
+    }
+
+
+    @Test
+    void shouldClassifyChildOverrideAsDirect() throws IOException {
+
+        String parentPom = """
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+                <modelVersion>4.0.0</modelVersion>
+                <groupId>com.example</groupId>
+                <artifactId>parent-project</artifactId>
+                <version>1.0.0</version>
+                <packaging>pom</packaging>
+
+                <dependencies>
+                    <dependency>
+                        <groupId>org.junit.jupiter</groupId>
+                        <artifactId>junit-jupiter</artifactId>
+                        <version>5.14.4</version>
+                        <scope>test</scope>
+                    </dependency>
+                </dependencies>
+            </project>
+            """;
+
+        String childPom = """
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+                <modelVersion>4.0.0</modelVersion>
+
+                <parent>
+                    <groupId>com.example</groupId>
+                    <artifactId>parent-project</artifactId>
+                    <version>1.0.0</version>
+                    <relativePath>../pom.xml</relativePath>
+                </parent>
+
+                <artifactId>child-module</artifactId>
+
+                <dependencies>
+                    <dependency>
+                        <groupId>org.junit.jupiter</groupId>
+                        <artifactId>junit-jupiter</artifactId>
+                        <version>5.14.4</version>
+                        <scope>test</scope>
+                    </dependency>
+                </dependencies>
+            </project>
+            """;
+
+        List<BuildFileContent> buildFiles = List.of(
+                new BuildFileContent(
+                        "pom.xml",
+                        "pom.xml",
+                        BuildTool.MAVEN,
+                        DependencyFileRole.ROOT_BUILD,
+                        parentPom
+                ),
+                new BuildFileContent(
+                        "pom.xml",
+                        "child/pom.xml",
+                        BuildTool.MAVEN,
+                        DependencyFileRole.MODULE_BUILD,
+                        childPom
+                )
+        );
+
+        List<DependencyDeclaration> dependencies =
+                modelBuilder.build(buildFiles);
+
+        DependencyDeclaration childDependency =
+                dependencies.stream()
+                        .filter(dependency ->
+                                dependency.sourceFile().equals("child/pom.xml")
+                        )
+                        .filter(dependency ->
+                                dependency.artifactId().equals("junit-jupiter")
+                        )
+                        .findFirst()
+                        .orElseThrow();
+
+        assertEquals("DIRECT", childDependency.declarationType());
+    }
+
+    @Test
+    void shouldDiscoverInheritedManagedDependency() throws IOException {
+
+        String parentPom = """
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+                <modelVersion>4.0.0</modelVersion>
+                <groupId>com.example</groupId>
+                <artifactId>parent-project</artifactId>
+                <version>1.0.0</version>
+                <packaging>pom</packaging>
+
+                <dependencyManagement>
+                    <dependencies>
+                        <dependency>
+                            <groupId>org.junit.jupiter</groupId>
+                            <artifactId>junit-jupiter</artifactId>
+                            <version>5.14.4</version>
+                        </dependency>
+                    </dependencies>
+                </dependencyManagement>
+            </project>
+            """;
+
+        String childPom = """
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+                <modelVersion>4.0.0</modelVersion>
+
+                <parent>
+                    <groupId>com.example</groupId>
+                    <artifactId>parent-project</artifactId>
+                    <version>1.0.0</version>
+                    <relativePath>../pom.xml</relativePath>
+                </parent>
+
+                <artifactId>child-module</artifactId>
+
+                <dependencies>
+                    <dependency>
+                        <groupId>org.junit.jupiter</groupId>
+                        <artifactId>junit-jupiter</artifactId>
+                    </dependency>
+                </dependencies>
+            </project>
+            """;
+
+        List<BuildFileContent> buildFiles = List.of(
+                new BuildFileContent(
+                        "pom.xml",
+                        "pom.xml",
+                        BuildTool.MAVEN,
+                        DependencyFileRole.ROOT_BUILD,
+                        parentPom
+                ),
+                new BuildFileContent(
+                        "pom.xml",
+                        "child/pom.xml",
+                        BuildTool.MAVEN,
+                        DependencyFileRole.MODULE_BUILD,
+                        childPom
+                )
+        );
+
+        DependencyDiscoveryResult result =
+                modelBuilder.buildWithDiagnostics(buildFiles);
+
+        ManagedDependency managedDependency =
+                result.managedDependencies().stream()
+                        .filter(dependency ->
+                                dependency.sourceFile().equals("child/pom.xml")
+                        )
+                        .filter(dependency ->
+                                dependency.artifactId().equals("junit-jupiter")
+                        )
+                        .findFirst()
+                        .orElseThrow();
+
+        assertEquals("5.14.4", managedDependency.version());
+        assertEquals("INHERITED", managedDependency.managementType());
+
+        DependencyDeclaration actualDependency =
+                result.dependencies().stream()
+                        .filter(dependency ->
+                                dependency.sourceFile().equals("child/pom.xml")
+                        )
+                        .filter(dependency ->
+                                dependency.artifactId().equals("junit-jupiter")
+                        )
+                        .findFirst()
+                        .orElseThrow();
+
+        assertEquals("5.14.4", actualDependency.version());
+        assertEquals("DIRECT", actualDependency.declarationType());
+    }
+
 
 }

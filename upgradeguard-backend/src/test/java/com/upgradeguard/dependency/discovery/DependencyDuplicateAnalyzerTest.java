@@ -22,7 +22,8 @@ class DependencyDuplicateAnalyzerTest {
                         "3.17.0",
                         "compile",
                         false,
-                        "user-service/pom.xml"
+                        "user-service/pom.xml",
+                        "DIRECT"
                 );
 
         DependencyDeclaration second =
@@ -32,7 +33,8 @@ class DependencyDuplicateAnalyzerTest {
                         "3.17.0",
                         "compile",
                         false,
-                        "user-service/pom.xml"
+                        "user-service/pom.xml",
+                        "DIRECT"
                 );
 
         DependencyDeclaration third =
@@ -42,7 +44,8 @@ class DependencyDuplicateAnalyzerTest {
                         "3.17.0",
                         "compile",
                         false,
-                        "payment-service/pom.xml"
+                        "payment-service/pom.xml",
+                        "DIRECT"
                 );
 
         List<DependencyDeclaration> duplicates =

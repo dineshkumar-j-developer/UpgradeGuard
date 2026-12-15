@@ -1,3 +1,4 @@
+
 package com.upgradeguard.dependency.discovery;
 
 public record DependencyDeclaration(
@@ -6,6 +7,7 @@ public record DependencyDeclaration(
         String version,
         String scope,
         boolean optional,
-        String sourceFile
+        String sourceFile,
+        String declarationType
 ) {
 }

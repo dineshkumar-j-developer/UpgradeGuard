@@ -6,6 +6,7 @@ public enum DependencyFileRole {
     MODULE_BUILD,
     BUILD_INFRASTRUCTURE,
     TEST_FIXTURE,
-    EXAMPLE_PROJECT
+    EXAMPLE_PROJECT,
+    DOCUMENTATION
 
 }
