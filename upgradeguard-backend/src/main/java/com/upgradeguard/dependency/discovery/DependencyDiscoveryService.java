@@ -1,18 +1,19 @@
 
 package com.upgradeguard.dependency.discovery;
 
+import com.upgradeguard.dependency.gradle.GradleDependencyParser;
 import com.upgradeguard.github.dto.GitHubTreeResponse;
 import com.upgradeguard.github.dto.RepositorySnapshot;
 import com.upgradeguard.github.service.GitHubService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import com.upgradeguard.dependency.gradle.GradleDependencyParser;
-import java.util.List;
+
 @Service
 public class DependencyDiscoveryService {
 
@@ -23,6 +24,7 @@ public class DependencyDiscoveryService {
     private final DependencyFileDetector dependencyFileDetector;
     private final MavenEffectiveModelBuilder mavenEffectiveModelBuilder;
     private final GradleDependencyParser gradleDependencyParser;
+    private final MavenProfileDiscovery mavenProfileDiscovery;
 
     public DependencyDiscoveryService(
             GitHubService gitHubService,
@@ -30,10 +32,28 @@ public class DependencyDiscoveryService {
             MavenEffectiveModelBuilder mavenEffectiveModelBuilder,
             GradleDependencyParser gradleDependencyParser
     ) {
+        this(
+                gitHubService,
+                dependencyFileDetector,
+                mavenEffectiveModelBuilder,
+                gradleDependencyParser,
+                new MavenProfileDiscovery()
+        );
+    }
+
+    @Autowired
+    public DependencyDiscoveryService(
+            GitHubService gitHubService,
+            DependencyFileDetector dependencyFileDetector,
+            MavenEffectiveModelBuilder mavenEffectiveModelBuilder,
+            GradleDependencyParser gradleDependencyParser,
+            MavenProfileDiscovery mavenProfileDiscovery
+    ) {
         this.gitHubService = gitHubService;
         this.dependencyFileDetector = dependencyFileDetector;
         this.mavenEffectiveModelBuilder = mavenEffectiveModelBuilder;
         this.gradleDependencyParser = gradleDependencyParser;
+        this.mavenProfileDiscovery = mavenProfileDiscovery;
     }
 
     public List<DetectedDependencyFile> discover(
@@ -134,12 +154,8 @@ public class DependencyDiscoveryService {
         List<DetectedDependencyFile> relevantFiles =
                 detectedFiles.stream()
                         .filter(file ->
-                                (file.role() == DependencyFileRole.ROOT_BUILD
-                                        || file.role() == DependencyFileRole.MODULE_BUILD)
-                                        && !(file.buildTool() == BuildTool.MAVEN
-                                        && file.filePath().equals(
-                                        "build-plugin/spring-boot-maven-plugin/src/intTest/projects/aot-module-info/pom.xml"
-                                ))
+                                file.role() == DependencyFileRole.ROOT_BUILD
+                                        || file.role() == DependencyFileRole.MODULE_BUILD
                         )
                         .toList();
 
@@ -172,16 +188,44 @@ public class DependencyDiscoveryService {
         return buildFiles;
     }
 
-    public DependencyDiscoveryResult parseDependencies(
+    public List<MavenProfileDefinition> discoverProfiles(
             String repositoryUrl
     ) throws IOException, InterruptedException {
 
         List<BuildFileContent> buildFiles =
                 discoverBuildFiles(repositoryUrl);
 
+        return mavenProfileDiscovery.discover(buildFiles);
+    }
+
+    public DependencyDiscoveryResult parseDependencies(
+            String repositoryUrl
+    ) throws IOException, InterruptedException {
+        return parseDependencies(repositoryUrl, null);
+    }
+
+    public DependencyDiscoveryResult parseDependencies(
+            String repositoryUrl,
+            MavenBuildContext context
+    ) throws IOException, InterruptedException {
+
+        List<BuildFileContent> buildFiles =
+                discoverBuildFiles(repositoryUrl);
+
+        return parseDependencies(buildFiles, context);
+    }
+
+    public DependencyDiscoveryResult parseDependencies(
+            List<BuildFileContent> buildFiles,
+            MavenBuildContext context
+    ) throws IOException {
+
         // Parse Maven dependencies.
         DependencyDiscoveryResult mavenResult =
-                mavenEffectiveModelBuilder.buildWithDiagnostics(buildFiles);
+                mavenEffectiveModelBuilder.buildWithDiagnostics(
+                        buildFiles,
+                        context
+                );
 
         List<DependencyDeclaration> allDependencies =
                 new ArrayList<>(mavenResult.dependencies());
@@ -204,7 +248,9 @@ public class DependencyDiscoveryService {
 
         return new DependencyDiscoveryResult(
                 List.copyOf(allDependencies),
-                List.copyOf(allDiagnostics)
+                List.copyOf(allDiagnostics),
+                mavenResult.managedDependencies(),
+                mavenResult.importedBoms()
         );
     }
 

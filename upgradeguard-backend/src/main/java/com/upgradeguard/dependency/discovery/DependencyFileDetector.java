@@ -72,6 +72,7 @@ public class DependencyFileDetector {
 
         if (path.contains("/src/test/")
                 || path.contains("/src/it/")
+                || path.contains("/src/inttest/")
                 || path.contains("/src/integrationtest/")
                 || path.contains("/src/dockertest/")
                 || path.contains("/test-fixtures/")

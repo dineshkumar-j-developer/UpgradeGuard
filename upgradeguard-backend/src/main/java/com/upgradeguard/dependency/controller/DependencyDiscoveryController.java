@@ -51,4 +51,15 @@ public class DependencyDiscoveryController {
 
         return ResponseEntity.ok(result);
     }
+
+    @GetMapping("/profiles")
+    public ResponseEntity<List<MavenProfileDefinition>> discoverProfiles(
+            @RequestParam String repositoryUrl
+    ) throws IOException, InterruptedException {
+
+        List<MavenProfileDefinition> profiles =
+                dependencyDiscoveryService.discoverProfiles(repositoryUrl);
+
+        return ResponseEntity.ok(profiles);
+    }
 }

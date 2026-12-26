@@ -286,8 +286,9 @@ public class MavenProfileActivationEvaluator {
                 ? profile.propertyName().substring(1)
                 : profile.propertyName();
 
-        String actualValue =
-                context.systemProperties().get(propertyName);
+        String actualValue = context.userProperties().containsKey(propertyName)
+                ? context.userProperties().get(propertyName)
+                : context.systemProperties().get(propertyName);
 
         if (profile.propertyNameNegated()) {
             return actualValue == null;
@@ -362,6 +363,15 @@ public class MavenProfileActivationEvaluator {
                 "${project.basedir}",
                 context.projectDirectory().toString()
         );
+
+        for (Map.Entry<String, String> entry :
+                context.userProperties().entrySet()) {
+
+            resolved = resolved.replace(
+                    "${" + entry.getKey() + "}",
+                    entry.getValue()
+            );
+        }
 
         for (Map.Entry<String, String> entry :
                 context.systemProperties().entrySet()) {
