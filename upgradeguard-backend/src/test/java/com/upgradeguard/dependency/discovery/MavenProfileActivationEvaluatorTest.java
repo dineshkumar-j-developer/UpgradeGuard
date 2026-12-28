@@ -446,4 +446,105 @@ class MavenProfileActivationEvaluatorTest {
         assertFalse(activeProfiles.contains(defaultProfileA));
         assertTrue(activeProfiles.contains(defaultProfileB));
     }
+
+    @Test
+    void shouldGiveUserPropertiesPrecedenceOverSystemPropertiesAndSupportMultipleActiveProfiles() {
+        MavenProfileDefinition prodProfile = profile(
+                "prod", true, false,
+                null, null, null, null, null,
+                "env", "prod", false, false,
+                null, null
+        );
+        MavenProfileDefinition jdk21Profile = profile(
+                "jdk21", true, false,
+                "21", null, null, null, null,
+                null, null, false, false,
+                null, null
+        );
+        MavenProfileDefinition extraExplicit = profile(
+                "extra", false, false,
+                null, null, null, null, null,
+                null, null, false, false,
+                null, null
+        );
+
+        MavenBuildContext context = new MavenBuildContext(
+                "21.0.5",
+                null,
+                null,
+                null,
+                null,
+                Map.of("env", "dev"),
+                Map.of("env", "prod"),
+                tempDirectory,
+                Set.of("extra"),
+                Set.of()
+        );
+
+        Set<MavenProfileDefinition> active = evaluator.evaluate(
+                List.of(prodProfile, jdk21Profile, extraExplicit),
+                context
+        );
+
+        assertEquals(3, active.size());
+        assertTrue(active.contains(prodProfile));
+        assertTrue(active.contains(jdk21Profile));
+        assertTrue(active.contains(extraExplicit));
+    }
+
+    @Test
+    void shouldThrowClearErrorForUnresolvedFileActivationExpression() {
+        MavenProfileDefinition profile = profile(
+                "bad-file", true, false,
+                null, null, null, null, null,
+                null, null, false, false,
+                "${missing.prop}/marker.txt", null
+        );
+
+        IllegalArgumentException ex = assertThrows(
+                IllegalArgumentException.class,
+                () -> evaluator.evaluate(
+                        List.of(profile),
+                        context("21", null, null, null, null, Map.of(), Set.of(), Set.of())
+                )
+        );
+        assertTrue(ex.getMessage().contains("${missing.prop}"));
+    }
+
+    @Test
+    void shouldKeepParentAndChildDefaultProfilesIndependent() {
+        MavenProfileDefinition parentDefault = new MavenProfileDefinition(
+                "pom.xml",
+                "parent-default",
+                true, true,
+                null, null, null, null, null,
+                null, null, false, false,
+                null, null
+        );
+        MavenProfileDefinition childActive = new MavenProfileDefinition(
+                "module-a/pom.xml",
+                "child-active",
+                true, false,
+                "21", null, null, null, null,
+                null, null, false, false,
+                null, null
+        );
+        MavenProfileDefinition childDefault = new MavenProfileDefinition(
+                "module-a/pom.xml",
+                "child-default",
+                true, true,
+                null, null, null, null, null,
+                null, null, false, false,
+                null, null
+        );
+
+        Set<MavenProfileDefinition> active = evaluator.evaluate(
+                List.of(parentDefault, childActive, childDefault),
+                context("21", null, null, null, null, Map.of(), Set.of(), Set.of())
+        );
+
+        assertTrue(active.contains(parentDefault));
+        assertTrue(active.contains(childActive));
+        assertFalse(active.contains(childDefault));
+    }
 }

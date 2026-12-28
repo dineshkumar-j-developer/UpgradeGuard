@@ -55,10 +55,15 @@ public class ContextDependencyGraphService {
             GeneratedBuildContext generatedContext,
             MavenResolverConfiguration resolverConfiguration
     ) throws IOException {
+        Path localRepoOverride = resolverConfiguration != null
+                && resolverConfiguration.offline()
+                ? resolverConfiguration.localRepositoryPath()
+                : null;
         List<EffectiveModelBundle> bundles =
                 effectiveModelBuilder.buildEffectiveModels(
                         buildFiles,
-                        generatedContext.context()
+                        generatedContext.context(),
+                        localRepoOverride
                 );
 
         List<ModuleDependencyGraph> moduleGraphs = new ArrayList<>();

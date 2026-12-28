@@ -40,10 +40,15 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Component
 public class MavenDependencyGraphResolver {
+
+    private static final Pattern CREDENTIAL_URL_PATTERN =
+            Pattern.compile("(https?://)[^/@\\s]+:[^/@\\s]+@");
 
     private final RepositorySystem repositorySystem;
 
@@ -124,7 +129,7 @@ public class MavenDependencyGraphResolver {
                 diagnostics.add(new DiscoveryDiagnostic(
                         bundle.sourceFile(),
                         "ERROR",
-                        "Dependency graph collection failed: " + e.getMessage()
+                        "Dependency graph collection failed: " + sanitizeMessage(e.getMessage())
                 ));
                 return new ModuleDependencyGraph(
                         bundle.sourceFile(),
@@ -451,15 +456,16 @@ public class MavenDependencyGraphResolver {
             String coords = toCoordinate(artifact).coordinates();
             if (unresolvedArtifacts.stream().noneMatch(u ->
                     coords.equals(u.coordinates()) && requestedBy.equals(u.requestedBy()))) {
+                String safeMessage = sanitizeMessage(e.getMessage());
                 unresolvedArtifacts.add(new UnresolvedArtifact(
                         coords,
                         requestedBy,
-                        e.getMessage()
+                        safeMessage
                 ));
                 diagnostics.add(new DiscoveryDiagnostic(
                         sourceFile,
                         "WARNING",
-                        "Unresolved artifact descriptor for " + coords + ": " + e.getMessage()
+                        "Unresolved artifact descriptor for " + coords + ": " + safeMessage
                 ));
             }
             return false;
@@ -505,15 +511,16 @@ public class MavenDependencyGraphResolver {
                     && are.getResult().getRequest().getArtifact() != null) {
                 coords = toCoordinate(are.getResult().getRequest().getArtifact()).coordinates();
             }
+            String safeMessage = sanitizeMessage(ex.getMessage());
             unresolvedArtifacts.add(new UnresolvedArtifact(
                     coords,
                     moduleCoords,
-                    ex.getMessage()
+                    safeMessage
             ));
             diagnostics.add(new DiscoveryDiagnostic(
                     sourceFile,
                     "WARNING",
-                    "Dependency collection issue for " + coords + ": " + ex.getMessage()
+                    "Dependency collection issue for " + coords + ": " + safeMessage
             ));
         }
     }
@@ -547,6 +554,13 @@ public class MavenDependencyGraphResolver {
 
     private String nonNullOr(String value, String fallback) {
         return (value == null || value.isBlank()) ? fallback : value;
+    }
+
+    private String sanitizeMessage(String message) {
+        if (message == null || message.isBlank()) {
+            return "Unknown resolution error";
+        }
+        return CREDENTIAL_URL_PATTERN.matcher(message).replaceAll("$1***:***@");
     }
 
     private static final class MutableNode {

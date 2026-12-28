@@ -4,11 +4,13 @@ import org.apache.maven.model.Dependency;
 import org.apache.maven.model.InputLocation;
 import org.apache.maven.model.InputSource;
 import org.apache.maven.model.Model;
+import org.apache.maven.model.Profile;
 import org.apache.maven.model.building.DefaultModelBuilderFactory;
 import org.apache.maven.model.building.DefaultModelBuildingRequest;
 import org.apache.maven.model.building.ModelBuildingException;
 import org.apache.maven.model.building.ModelBuildingRequest;
 import org.apache.maven.model.building.ModelBuildingResult;
+import org.apache.maven.model.resolution.ModelResolver;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -163,6 +165,14 @@ public class MavenEffectiveModelBuilder {
             List<BuildFileContent> buildFiles,
             MavenBuildContext context
     ) throws IOException {
+        return buildWithDiagnostics(buildFiles, context, null);
+    }
+
+    public DependencyDiscoveryResult buildWithDiagnostics(
+            List<BuildFileContent> buildFiles,
+            MavenBuildContext context,
+            Path localRepositoryPath
+    ) throws IOException {
 
         Path temporaryRepository =
                 Files.createTempDirectory("upgradeguard-repository-");
@@ -180,8 +190,8 @@ public class MavenEffectiveModelBuilder {
             List<ImportedBom> allImportedBoms =
                     new ArrayList<>();
 
-            try (MavenCentralModelResolver resolver =
-                         new MavenCentralModelResolver()) {
+            try (ModelResolverHandle resolverHandle =
+                         openModelResolver(localRepositoryPath)) {
 
                 for (BuildFileContent buildFile : mavenPoms) {
 
@@ -195,7 +205,7 @@ public class MavenEffectiveModelBuilder {
                                         pomFile.toFile(),
                                         buildFile.content(),
                                         buildFile.filePath(),
-                                        resolver,
+                                        resolverHandle.resolver(),
                                         context
                                 );
 
@@ -234,6 +244,14 @@ public class MavenEffectiveModelBuilder {
             List<BuildFileContent> buildFiles,
             MavenBuildContext context
     ) throws IOException {
+        return buildEffectiveModels(buildFiles, context, null);
+    }
+
+    public List<EffectiveModelBundle> buildEffectiveModels(
+            List<BuildFileContent> buildFiles,
+            MavenBuildContext context,
+            Path localRepositoryPath
+    ) throws IOException {
 
         Path temporaryRepository =
                 Files.createTempDirectory("upgradeguard-repository-");
@@ -244,8 +262,8 @@ public class MavenEffectiveModelBuilder {
 
             List<EffectiveModelBundle> bundles = new ArrayList<>();
 
-            try (MavenCentralModelResolver resolver =
-                         new MavenCentralModelResolver()) {
+            try (ModelResolverHandle resolverHandle =
+                         openModelResolver(localRepositoryPath)) {
 
                 for (BuildFileContent buildFile : mavenPoms) {
                     Path pomFile = temporaryRepository.resolve(
@@ -258,7 +276,7 @@ public class MavenEffectiveModelBuilder {
                                     pomFile.toFile(),
                                     buildFile.content(),
                                     buildFile.filePath(),
-                                    resolver,
+                                    resolverHandle.resolver(),
                                     context,
                                     diagnostics
                             );
@@ -378,7 +396,7 @@ public class MavenEffectiveModelBuilder {
             File pomFile,
             String xmlContent,
             String sourceFile,
-            MavenCentralModelResolver resolver,
+            ModelResolver resolver,
             MavenBuildContext context,
             List<DiscoveryDiagnostic> diagnostics
     ) {
@@ -546,7 +564,7 @@ public class MavenEffectiveModelBuilder {
             File pomFile,
             String xmlContent,
             String sourceFile,
-            MavenCentralModelResolver resolver,
+            ModelResolver resolver,
             MavenBuildContext context
     ) throws IOException {
 
@@ -698,7 +716,8 @@ public class MavenEffectiveModelBuilder {
                 ? new HashSet<>(modelIds.subList(1, modelIds.size()))
                 : Set.of();
 
-        Set<String> importedBomIds = collectImportedBomIds(result, modelIds);
+        Set<String> importedBomIds =
+                collectImportedBomIds(result, modelIds, effectiveModel);
 
         for (Dependency dependency :
                 effectiveModel.getDependencyManagement().getDependencies()) {
@@ -738,28 +757,71 @@ public class MavenEffectiveModelBuilder {
 
     private Set<String> collectImportedBomIds(
             ModelBuildingResult result,
-            List<String> modelIds
+            List<String> modelIds,
+            Model effectiveModel
     ) {
         Set<String> bomIds = new HashSet<>();
+        Properties effectiveProps =
+                effectiveModel != null && effectiveModel.getProperties() != null
+                        ? effectiveModel.getProperties()
+                        : new Properties();
+
         for (String modelId : modelIds) {
             Model model = result.getRawModel(modelId);
-            if (model == null || model.getDependencyManagement() == null) {
+            if (model == null) {
                 continue;
             }
-            for (Dependency dep :
-                    model.getDependencyManagement().getDependencies()) {
-                if ("pom".equals(dep.getType())
-                        && "import".equals(dep.getScope())
-                        && dep.getGroupId() != null
-                        && dep.getArtifactId() != null
-                        && dep.getVersion() != null) {
-                    bomIds.add(dep.getGroupId()
-                            + ":" + dep.getArtifactId()
-                            + ":" + dep.getVersion());
+            if (model.getDependencyManagement() != null) {
+                addBomIdsFromDependencies(
+                        model.getDependencyManagement().getDependencies(),
+                        effectiveProps,
+                        bomIds
+                );
+            }
+            List<Profile> activeProfiles = result.getActivePomProfiles(modelId);
+            if (activeProfiles != null && !activeProfiles.isEmpty()) {
+                for (Profile profile : activeProfiles) {
+                    if (profile.getDependencyManagement() != null) {
+                        addBomIdsFromDependencies(
+                                profile.getDependencyManagement().getDependencies(),
+                                effectiveProps,
+                                bomIds
+                        );
+                    }
                 }
             }
         }
         return bomIds;
+    }
+
+    private void addBomIdsFromDependencies(
+            List<Dependency> dependencies,
+            Properties effectiveProps,
+            Set<String> bomIds
+    ) {
+        for (Dependency dep : dependencies) {
+            if ("pom".equals(dep.getType())
+                    && "import".equals(dep.getScope())
+                    && dep.getGroupId() != null
+                    && dep.getArtifactId() != null
+                    && dep.getVersion() != null) {
+                String groupId = interpolateProperty(dep.getGroupId(), effectiveProps);
+                String artifactId = interpolateProperty(dep.getArtifactId(), effectiveProps);
+                String version = interpolateProperty(dep.getVersion(), effectiveProps);
+                bomIds.add(groupId + ":" + artifactId + ":" + version);
+            }
+        }
+    }
+
+    private String interpolateProperty(String value, Properties props) {
+        if (value == null || !value.contains("${")) {
+            return value;
+        }
+        String resolved = value;
+        for (String name : props.stringPropertyNames()) {
+            resolved = resolved.replace("${" + name + "}", props.getProperty(name));
+        }
+        return resolved;
     }
 
     private String resolveManagementSource(
@@ -783,11 +845,9 @@ public class MavenEffectiveModelBuilder {
             if (parentModelIds.contains(sourceModelId)) {
                 return "PARENT_POM";
             }
-            // If a BOM was imported via interpolated properties or transitive BOM,
-            // its modelId won't be in the parent chain; avoid fabricating.
-            if (!importedBomIds.isEmpty()) {
-                return "IMPORTED_BOM";
-            }
+            // Source model ID is neither current POM, parent chain, nor a directly
+            // known imported BOM (e.g., transitive BOM-of-BOM). Do not fabricate provenance.
+            return "UNKNOWN";
         }
 
         if (declaredInCurrentPom) {
@@ -795,6 +855,30 @@ public class MavenEffectiveModelBuilder {
         }
 
         return "UNKNOWN";
+    }
+
+    private ModelResolverHandle openModelResolver(Path localRepositoryPath) {
+        if (localRepositoryPath != null) {
+            LocalRepositoryModelResolver local =
+                    new LocalRepositoryModelResolver(localRepositoryPath);
+            return new ModelResolverHandle(local, local);
+        }
+        MavenCentralModelResolver central = new MavenCentralModelResolver();
+        return new ModelResolverHandle(central, central);
+    }
+
+    private record ModelResolverHandle(
+            ModelResolver resolver,
+            AutoCloseable closeable
+    ) implements AutoCloseable {
+        @Override
+        public void close() {
+            try {
+                closeable.close();
+            } catch (Exception ignored) {
+                // Best-effort cleanup of resolver resources.
+            }
+        }
     }
 
     private List<ImportedBom> convertImportedBoms(
