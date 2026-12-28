@@ -1,0 +1,13 @@
+package com.upgradeguard.upgrade.dto;
+
+public enum VersionControlSource {
+    DIRECT_DEPENDENCY,
+    DEPENDENCY_MANAGEMENT,
+    PROPERTY,
+    PARENT_POM,
+    IMPORTED_BOM,
+    PROFILE_DIRECT_DEPENDENCY,
+    PROFILE_DEPENDENCY_MANAGEMENT,
+    PROFILE_PROPERTY,
+    UNKNOWN
+}
