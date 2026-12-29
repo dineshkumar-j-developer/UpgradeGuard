@@ -1,4 +1,14 @@
-import type { ApiEnvelope, AuthResponse, ErrorEnvelope, ProjectDto, RepositoryConnectionDto, UserDto } from '../types/api';
+import type {
+  ApiEnvelope,
+  AuthResponse,
+  DiscoveryDto,
+  ErrorEnvelope,
+  ProjectDto,
+  RepositoryConnectionDto,
+  SnapshotDetailDto,
+  SnapshotSummaryDto,
+  UserDto,
+} from '../types/api';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:8080/api/v1';
 
@@ -135,4 +145,19 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ repositoryUrl }),
     }),
+
+  discoverRepository: (repositoryId: string) =>
+    request<DiscoveryDto>(`/repositories/${repositoryId}/discovery`),
+
+  runRepositoryAnalysis: (repositoryId: string, commitSha?: string) =>
+    request<SnapshotDetailDto>(`/repositories/${repositoryId}/analyses`, {
+      method: 'POST',
+      body: JSON.stringify(commitSha ? { commitSha } : {}),
+    }),
+
+  listRepositorySnapshots: (repositoryId: string) =>
+    request<SnapshotSummaryDto[]>(`/repositories/${repositoryId}/analyses`),
+
+  getSnapshotDetail: (repositoryId: string, snapshotId: string) =>
+    request<SnapshotDetailDto>(`/repositories/${repositoryId}/analyses/${snapshotId}`),
 };

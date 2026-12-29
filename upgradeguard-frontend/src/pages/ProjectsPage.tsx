@@ -1,11 +1,24 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiClientError } from '../api/client';
-import type { ProjectDto, RepositoryConnectionDto } from '../types/api';
+import type {
+  DiscoveryDto,
+  ProjectDto,
+  RepositoryConnectionDto,
+  SnapshotDetailDto,
+  SnapshotSummaryDto,
+} from '../types/api';
+
+type StageState = 'IDLE' | 'RUNNING' | 'DONE' | 'FAILED';
 
 export function ProjectsPage() {
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [repositories, setRepositories] = useState<RepositoryConnectionDto[]>([]);
+  const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null);
+  const [discovery, setDiscovery] = useState<DiscoveryDto | null>(null);
+  const [snapshots, setSnapshots] = useState<SnapshotSummaryDto[]>([]);
+  const [activeSnapshot, setActiveSnapshot] = useState<SnapshotDetailDto | null>(null);
+  const [analysisStage, setAnalysisStage] = useState<StageState>('IDLE');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [repositoryUrl, setRepositoryUrl] = useState('');
@@ -38,13 +51,13 @@ export function ProjectsPage() {
   }, []);
 
   useEffect(() => {
-    if (!selectedProjectId) {
-      return;
-    }
+    if (!selectedProjectId) return;
     let active = true;
     api.listProjectRepositories(selectedProjectId)
       .then((list) => {
-        if (active) setRepositories(list);
+        if (!active) return;
+        setRepositories(list);
+        setSelectedRepoId((current) => (current && list.some((r) => r.id === current) ? current : list[0]?.id ?? null));
       })
       .catch((err) => {
         if (active) {
@@ -55,6 +68,23 @@ export function ProjectsPage() {
       active = false;
     };
   }, [selectedProjectId]);
+
+  useEffect(() => {
+    if (!selectedRepoId) return;
+    let active = true;
+    api.listRepositorySnapshots(selectedRepoId)
+      .then((list) => {
+        if (active) setSnapshots(list);
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err instanceof ApiClientError ? err.message : 'Failed to load analysis history.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedRepoId]);
 
   const handleCreateProject = async (e: FormEvent) => {
     e.preventDefault();
@@ -77,9 +107,52 @@ export function ProjectsPage() {
     try {
       const connected = await api.connectRepository(selectedProjectId, repositoryUrl);
       setRepositories((prev) => [...prev, connected]);
+      setSelectedRepoId(connected.id);
       setRepositoryUrl('');
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Failed to connect repository.');
+    }
+  };
+
+  const handleDiscover = async () => {
+    if (!selectedRepoId || analysisStage === 'RUNNING') return;
+    setError(null);
+    setDiscovery(null);
+    setAnalysisStage('RUNNING');
+    try {
+      const result = await api.discoverRepository(selectedRepoId);
+      setDiscovery(result);
+      setAnalysisStage('DONE');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Maven discovery failed.');
+      setAnalysisStage('FAILED');
+    }
+  };
+
+  const handleRunAnalysis = async () => {
+    if (!selectedRepoId || analysisStage === 'RUNNING') return;
+    setError(null);
+    setAnalysisStage('RUNNING');
+    try {
+      const detail = await api.runRepositoryAnalysis(selectedRepoId);
+      setActiveSnapshot(detail);
+      const updatedList = await api.listRepositorySnapshots(selectedRepoId);
+      setSnapshots(updatedList);
+      setAnalysisStage('DONE');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Maven analysis failed.');
+      setAnalysisStage('FAILED');
+    }
+  };
+
+  const handleOpenSnapshot = async (snapshotId: string) => {
+    if (!selectedRepoId) return;
+    setError(null);
+    try {
+      const detail = await api.getSnapshotDetail(selectedRepoId, snapshotId);
+      setActiveSnapshot(detail);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Failed to load snapshot details.');
     }
   };
 
@@ -128,9 +201,78 @@ export function ProjectsPage() {
           ) : (
             <ul>
               {repositories.map((r) => (
-                <li key={r.id}>{r.ownerLogin}/{r.repositoryName} ({r.connectionStatus})</li>
+                <li key={r.id}>
+                  <button type="button" onClick={() => setSelectedRepoId(r.id)} style={{ fontWeight: r.id === selectedRepoId ? 700 : 400 }}>
+                    {r.ownerLogin}/{r.repositoryName} ({r.connectionStatus})
+                  </button>
+                </li>
               ))}
             </ul>
+          )}
+        </section>
+      )}
+
+      {selectedRepoId && (
+        <section style={{ padding: '1rem', border: '1px solid #e2e8f0', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <h2>Maven Analysis</h2>
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <button type="button" disabled={analysisStage === 'RUNNING'} onClick={() => void handleDiscover()}>
+              Discover Maven POMs
+            </button>
+            <button type="button" disabled={analysisStage === 'RUNNING'} onClick={() => void handleRunAnalysis()}>
+              {analysisStage === 'RUNNING' ? 'Analyzing...' : 'Run Analysis & Save Snapshot'}
+            </button>
+            <span role="status" style={{ fontSize: '0.875rem', color: '#475569' }}>
+              Status: <strong>{analysisStage}</strong>
+            </span>
+          </div>
+
+          {discovery && (
+            <div>
+              <h3>Discovery Result ({discovery.buildTool})</h3>
+              <p>POM files found: {discovery.pomFiles.length} | Profiles: {discovery.profiles.length}</p>
+              {discovery.pomFiles.length > 0 && (
+                <ul>
+                  {discovery.pomFiles.map((f) => (
+                    <li key={f.path}>{f.path} ({f.role})</li>
+                  ))}
+                </ul>
+              )}
+              {discovery.diagnostics.length > 0 && (
+                <ul>
+                  {discovery.diagnostics.map((d, i) => <li key={i}>{d}</li>)}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div>
+            <h3>Persisted Snapshots</h3>
+            {snapshots.length === 0 ? (
+              <p>No snapshots yet for this repository.</p>
+            ) : (
+              <ul>
+                {snapshots.map((s) => (
+                  <li key={s.id}>
+                    <button type="button" onClick={() => void handleOpenSnapshot(s.id)}>
+                      {s.status} — {s.moduleCount} module(s), {s.nodeCount} node(s) ({new Date(s.createdAt).toLocaleString()})
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {activeSnapshot && (
+            <div>
+              <h3>Snapshot Detail ({activeSnapshot.status})</h3>
+              <p>Context: {activeSnapshot.contextKey} | Complete: {String(activeSnapshot.complete)}</p>
+              {activeSnapshot.modules.map((m) => (
+                <div key={m.id} style={{ marginTop: '0.5rem' }}>
+                  <strong>{m.sourceFile}</strong> — {m.moduleCoordinates ?? 'unknown'} ({m.nodes.length} nodes)
+                </div>
+              ))}
+            </div>
           )}
         </section>
       )}
