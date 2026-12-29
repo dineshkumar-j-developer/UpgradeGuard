@@ -4,7 +4,9 @@ This document describes the PostgreSQL, Flyway, and JPA persistence layer for Up
 
 ## Flyway Migration
 
-- `src/main/resources/db/migration/V3__create_analysis_tables.sql`
+- `src/main/resources/db/migration/V5__create_analysis_tables.sql` *(renumbered from `V3__create_analysis_tables.sql` to resolve duplicate Flyway version `3` with `V3__create_users_refresh_tokens_and_audit.sql`)*
+
+> **Existing Local Database Note:** If a local developer database already recorded `V3__create_analysis_tables.sql` in `flyway_schema_history`, do **not** run Flyway blindly against it. Recreate the disposable local database from scratch so `V1`–`V5` apply in order, or perform a manual schema-history reconciliation after backup.
 
 ### Tables
 

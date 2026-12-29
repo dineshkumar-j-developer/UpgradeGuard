@@ -10,6 +10,7 @@ import com.upgradeguard.analysis.exception.AnalysisPersistenceException;
 import com.upgradeguard.dependency.service.DependencyContextGraphApiService;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -47,7 +48,7 @@ public class GlobalExceptionHandler {
                 .body(ErrorEnvelope.of("NOT_FOUND", sanitize(ex.getMessage()), List.of()));
     }
 
-    @ExceptionHandler({BadRequestException.class, IllegalArgumentException.class})
+    @ExceptionHandler(BadRequestException.class)
     public ResponseEntity<ErrorEnvelope> handleBadRequest(RuntimeException ex) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorEnvelope.of("BAD_REQUEST", sanitize(ex.getMessage()), List.of()));

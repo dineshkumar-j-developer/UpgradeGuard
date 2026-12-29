@@ -7,8 +7,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 @Tag("integration")
 @SpringBootTest
@@ -19,12 +20,11 @@ class FlywayBaselineIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    void flywayV1AndV2MigrationsAndJpaValidationSucceed() {
-        Integer appliedMigrations = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true",
-                Integer.class
+    void flywayV1ThroughV5MigrationsApplyInOrderAndJpaValidationSucceeds() {
+        List<String> versions = jdbcTemplate.queryForList(
+                "SELECT version FROM flyway_schema_history WHERE success = true ORDER BY installed_rank ASC",
+                String.class
         );
-        assertNotNull(appliedMigrations);
-        assertEquals(4, appliedMigrations);
+        assertEquals(List.of("1", "2", "3", "4", "5"), versions);
     }
 }
