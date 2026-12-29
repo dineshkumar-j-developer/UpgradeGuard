@@ -1,6 +1,8 @@
 package com.upgradeguard.identity.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -17,7 +19,8 @@ public class RefreshToken {
     @Column(name = "token_family_id", nullable = false)
     private UUID tokenFamilyId;
 
-    @Column(name = "token_hash", nullable = false, unique = true, length = 64)
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "token_hash", nullable = false, unique = true, length = 64, columnDefinition = "CHAR(64)")
     private String tokenHash;
 
     @Column(name = "replaced_by_token_id")
