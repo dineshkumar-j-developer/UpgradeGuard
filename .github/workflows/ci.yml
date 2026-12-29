@@ -86,7 +86,38 @@ jobs:
       - name: Grant execute permission for mvnw
         run: chmod +x mvnw
       - name: Run PostgreSQL integration tests (Flyway, JPA, Auth, IDOR, Job Concurrency)
-        run: ./mvnw test -B -Dgroups=integration -Dspring.profiles.active=test
+        run: ./mvnw test -B -Dgroups=integration -DexcludedGroups=network,docker -Dspring.profiles.active=test
+      - name: Verify integration tests actually executed
+        run: |
+          python3 - <<'PY'
+          import glob
+          import sys
+          import xml.etree.ElementTree as ET
+
+          reports = sorted(glob.glob("target/surefire-reports/TEST-*.xml"))
+          if not reports:
+              print("ERROR: No Surefire XML reports found.", file=sys.stderr)
+              sys.exit(1)
+
+          total = skipped = failures = errors = 0
+          for report in reports:
+              root = ET.parse(report).getroot()
+              t = int(root.attrib.get("tests", 0))
+              s = int(root.attrib.get("skipped", 0))
+              f = int(root.attrib.get("failures", 0))
+              e = int(root.attrib.get("errors", 0))
+              total += t
+              skipped += s
+              failures += f
+              errors += e
+              print(f"{root.attrib.get('name', report)}: tests={t}, skipped={s}, failures={f}, errors={e}")
+
+          executed = total - skipped
+          print(f"Summary: total={total}, executed={executed}, skipped={skipped}, failures={failures}, errors={errors}")
+          if executed <= 0:
+              print("ERROR: Zero integration tests were executed!", file=sys.stderr)
+              sys.exit(1)
+          PY
 
   frontend-check:
     name: Frontend Lint, Typecheck & Build
