@@ -1,0 +1,16 @@
+{
+  "response_200_not_performed": {
+    "data": {
+      "analysisId": "550e8400-e29b-41d4-a716-446655440060",
+      "status": "NOT_PERFORMED",
+      "requested": false,
+      "goal": null,
+      "exitCode": null,
+      "sandboxImageDigest": null,
+      "reason": "Build validation is disabled until isolated sandbox verification is complete."
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440100"
+    }
+  }
+}

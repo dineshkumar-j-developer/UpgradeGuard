@@ -1,0 +1,22 @@
+{
+  "response_200": {
+    "data": {
+      "analysisId": "550e8400-e29b-41d4-a716-446655440060",
+      "candidates": [
+        {
+          "groupId": "org.springframework.boot",
+          "artifactId": "spring-boot-starter-actuator",
+          "currentVersion": "4.2.0",
+          "candidateVersion": "4.2.1",
+          "updateType": "PATCH",
+          "metadataSource": "MAVEN_CENTRAL",
+          "rationale": "Latest patch release within 4.2.x line"
+        }
+      ],
+      "diagnostics": []
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440070"
+    }
+  }
+}

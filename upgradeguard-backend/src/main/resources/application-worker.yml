@@ -1,0 +1,9 @@
+spring:
+  main:
+    web-application-type: none
+
+upgradeguard:
+  worker:
+    concurrency: ${WORKER_CONCURRENCY:2}
+    poll-interval-ms: ${WORKER_POLL_INTERVAL_MS:2000}
+    lease-seconds: ${WORKER_LEASE_SECONDS:120}

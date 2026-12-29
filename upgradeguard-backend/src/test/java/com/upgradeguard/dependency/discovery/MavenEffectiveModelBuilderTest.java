@@ -1,6 +1,7 @@
 
 package com.upgradeguard.dependency.discovery;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -13,6 +14,7 @@ class MavenEffectiveModelBuilderTest {
     private final MavenEffectiveModelBuilder modelBuilder =
             new MavenEffectiveModelBuilder();
 
+    @Tag("network")
     @Test
     void shouldResolveDependencyVersionFromParentPom()
             throws Exception {
@@ -58,6 +60,7 @@ class MavenEffectiveModelBuilderTest {
         assertEquals("3.4.0", dependency.version());
     }
 
+    @Tag("network")
     @Test
     void shouldResolveDependencyVersionFromImportedBom() throws Exception {
 

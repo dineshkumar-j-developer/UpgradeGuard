@@ -1,0 +1,17 @@
+{
+  "metadata_response_200": {
+    "data": {
+      "reportId": "550e8400-e29b-41d4-a716-446655440110",
+      "analysisId": "550e8400-e29b-41d4-a716-446655440060",
+      "format": "PDF",
+      "status": "READY",
+      "sha256Checksum": "a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0",
+      "generatedAt": "2026-12-28T10:12:00Z",
+      "expiresAt": "2027-01-27T10:12:00Z",
+      "downloadUrl": "/api/v1/analyses/550e8400-e29b-41d4-a716-446655440060/report"
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440110"
+    }
+  }
+}

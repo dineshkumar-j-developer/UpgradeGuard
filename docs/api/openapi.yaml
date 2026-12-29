@@ -1,0 +1,1230 @@
+openapi: 3.0.3
+info:
+  title: UpgradeGuard Production API
+  version: 1.0.0
+  description: >
+    Versioned REST API (/api/v1) for UpgradeGuard — Authentication, GitHub App
+    authorization, Maven dependency discovery, transitive graph resolution,
+    upgrade comparison, impact analysis, persistent async jobs, gated validation,
+    and PDF reporting.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: https://api.upgradeguard.dev/api/v1
+    description: Development and staging API server (local override via VITE_API_BASE_URL)
+
+tags:
+  - name: Auth
+    description: User registration, login, refresh-token rotation, and logout
+  - name: Users
+    description: Authenticated user profile operations
+  - name: GitHub
+    description: GitHub App installation linking and user OAuth authorization
+  - name: Projects
+    description: Project workspace lifecycle and ownership
+  - name: Repositories
+    description: GitHub repository connections and ref resolution
+  - name: Discovery
+    description: Maven project, POM, and profile discovery
+  - name: Jobs
+    description: Asynchronous analysis job submission, status, events, cancel, and retry
+  - name: Analyses
+    description: Dependency graphs, upgrade candidates, diffs, impact findings, and validation
+  - name: Reports
+    description: Persisted PDF analysis report metadata and downloads
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    SizeParam:
+      name: size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+
+  schemas:
+    PaginationMeta:
+      type: object
+      required: [page, size, totalElements, totalPages]
+      properties:
+        page: { type: integer }
+        size: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+
+    Meta:
+      type: object
+      required: [requestId]
+      properties:
+        requestId: { type: string, format: uuid }
+        pagination: { $ref: '#/components/schemas/PaginationMeta' }
+
+    ErrorDetail:
+      type: object
+      required: [field, reason]
+      properties:
+        field: { type: string }
+        reason: { type: string }
+
+    ErrorBody:
+      type: object
+      required: [code, message, details, requestId]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details:
+          type: array
+          items: { $ref: '#/components/schemas/ErrorDetail' }
+        requestId: { type: string, format: uuid }
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: '#/components/schemas/ErrorBody' }
+
+    UserDto:
+      type: object
+      required: [id, email, displayName, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        displayName: { type: string }
+        status: { type: string, enum: [ACTIVE, DISABLED] }
+        createdAt: { type: string, format: date-time }
+
+    AuthResponseData:
+      type: object
+      required: [accessToken, tokenType, expiresInSeconds, user]
+      properties:
+        accessToken: { type: string }
+        tokenType: { type: string, enum: [Bearer] }
+        expiresInSeconds: { type: integer, example: 900 }
+        user: { $ref: '#/components/schemas/UserDto' }
+
+    AuthResponseEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/AuthResponseData' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    UserEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/UserDto' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    GitHubAuthorizeData:
+      type: object
+      required: [authorizationUrl]
+      properties:
+        authorizationUrl: { type: string, format: uri }
+
+    GitHubAuthorizeEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/GitHubAuthorizeData' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    GitHubGrantDto:
+      type: object
+      required: [grantId, githubAccountLogin, status, connectedAt]
+      properties:
+        grantId: { type: string, format: uuid }
+        githubInstallationId: { type: integer, format: int64, nullable: true }
+        githubAccountLogin: { type: string }
+        status: { type: string, enum: [ACTIVE, REVOKED, EXPIRED] }
+        connectedAt: { type: string, format: date-time }
+
+    GitHubGrantEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/GitHubGrantDto' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    GitHubGrantListEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/GitHubGrantDto' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    ProjectDto:
+      type: object
+      required: [id, name, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 120 }
+        description: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ProjectEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/ProjectDto' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    ProjectListEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectDto' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    RepositoryConnectionDto:
+      type: object
+      required: [id, projectId, provider, providerRepositoryId, ownerLogin, repositoryName, defaultBranch, connectionStatus, connectedAt]
+      properties:
+        id: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        provider: { type: string, enum: [GITHUB] }
+        providerRepositoryId: { type: string }
+        ownerLogin: { type: string }
+        repositoryName: { type: string }
+        defaultBranch: { type: string }
+        connectionStatus: { type: string, enum: [ACTIVE, REVOKED, DISCONNECTED] }
+        connectedAt: { type: string, format: date-time }
+
+    RepositoryConnectionEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/RepositoryConnectionDto' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    RepositoryConnectionListEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/RepositoryConnectionDto' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    RepositoryRefDto:
+      type: object
+      required: [name, type, commitSha]
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [BRANCH, TAG] }
+        commitSha: { type: string }
+
+    RepositoryRefListEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/RepositoryRefDto' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    DiscoveryDto:
+      type: object
+      required: [repositoryId, commitSha, buildTool, pomFiles, profiles, diagnostics]
+      properties:
+        repositoryId: { type: string, format: uuid }
+        commitSha: { type: string }
+        buildTool: { type: string, enum: [MAVEN, GRADLE, UNKNOWN] }
+        pomFiles:
+          type: array
+          items:
+            type: object
+            required: [path, role, packaging]
+            properties:
+              path: { type: string }
+              role: { type: string, enum: [ROOT, MODULE] }
+              packaging: { type: string }
+        profiles:
+          type: array
+          items:
+            type: object
+            required: [id, activeByDefault]
+            properties:
+              id: { type: string }
+              activeByDefault: { type: boolean }
+        diagnostics:
+          type: array
+          items: { type: string }
+
+    DiscoveryEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/DiscoveryDto' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    JobStatus:
+      type: string
+      enum: [QUEUED, RUNNING, RETRY_WAIT, CANCEL_REQUESTED, SUCCEEDED, FAILED, CANCELLED]
+
+    JobAcceptedData:
+      type: object
+      required: [jobId, status, statusUrl]
+      properties:
+        jobId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        statusUrl: { type: string }
+
+    JobAcceptedEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/JobAcceptedData' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    AnalysisJobDto:
+      type: object
+      required: [id, repositoryId, requestedRef, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        repositoryId: { type: string, format: uuid }
+        requestedRef: { type: string }
+        resolvedCommitSha: { type: string, nullable: true }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        stage: { type: string, nullable: true }
+        progressPercent: { type: integer, nullable: true }
+        analysisId: { type: string, format: uuid, nullable: true }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: string, format: date-time, nullable: true }
+        finishedAt: { type: string, format: date-time, nullable: true }
+        errorCode: { type: string, nullable: true }
+
+    AnalysisJobEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/AnalysisJobDto' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    AnalysisJobListEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/AnalysisJobDto' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    JobEventDto:
+      type: object
+      required: [sequenceNo, eventType, safeMessage, createdAt]
+      properties:
+        sequenceNo: { type: integer }
+        eventType: { type: string }
+        stage: { type: string, nullable: true }
+        safeMessage: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    JobEventListEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/JobEventDto' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    DependencyNodeDto:
+      type: object
+      required: [id, groupId, artifactId, version, type, scope, direct, root, resolutionStatus]
+      properties:
+        id: { type: string, format: uuid }
+        groupId: { type: string }
+        artifactId: { type: string }
+        version: { type: string }
+        type: { type: string }
+        scope: { type: string }
+        direct: { type: boolean }
+        root: { type: boolean }
+        resolutionStatus: { type: string, enum: [RESOLVED, UNRESOLVED, CONFLICT_LOST] }
+
+    DependencyEdgeDto:
+      type: object
+      required: [fromNodeId, toNodeId, scope, optional, declarationPath]
+      properties:
+        fromNodeId: { type: string, format: uuid }
+        toNodeId: { type: string, format: uuid }
+        scope: { type: string }
+        optional: { type: boolean }
+        declarationPath: { type: string }
+
+    DependencyGraphData:
+      type: object
+      required: [analysisId, contextKey, nodes, edges, unresolvedArtifacts]
+      properties:
+        analysisId: { type: string, format: uuid }
+        contextKey: { type: string }
+        nodes:
+          type: array
+          items: { $ref: '#/components/schemas/DependencyNodeDto' }
+        edges:
+          type: array
+          items: { $ref: '#/components/schemas/DependencyEdgeDto' }
+        unresolvedArtifacts:
+          type: array
+          items: { type: string }
+
+    DependencyGraphEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/DependencyGraphData' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    UpgradeCandidateDto:
+      type: object
+      required: [groupId, artifactId, currentVersion, candidateVersion, updateType, metadataSource, rationale]
+      properties:
+        groupId: { type: string }
+        artifactId: { type: string }
+        currentVersion: { type: string }
+        candidateVersion: { type: string }
+        updateType: { type: string, enum: [PATCH, MINOR, MAJOR] }
+        metadataSource: { type: string }
+        rationale: { type: string }
+
+    UpgradeCandidatesEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [analysisId, candidates, diagnostics]
+          properties:
+            analysisId: { type: string, format: uuid }
+            candidates:
+              type: array
+              items: { $ref: '#/components/schemas/UpgradeCandidateDto' }
+            diagnostics:
+              type: array
+              items: { type: string }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    DependencyDiffEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [analysisId, baselineStatus, candidateStatus, summary, changes]
+          properties:
+            analysisId: { type: string, format: uuid }
+            baselineStatus: { type: string, enum: [SUCCEEDED, PARTIAL, FAILED] }
+            candidateStatus: { type: string, enum: [SUCCEEDED, PARTIAL, FAILED] }
+            summary:
+              type: object
+              required: [upgradedCount, addedCount, removedCount, unchangedCount]
+              properties:
+                upgradedCount: { type: integer }
+                addedCount: { type: integer }
+                removedCount: { type: integer }
+                unchangedCount: { type: integer }
+            changes:
+              type: array
+              items:
+                type: object
+                required: [groupId, artifactId, changeType, fromVersion, toVersion, originType]
+                properties:
+                  groupId: { type: string }
+                  artifactId: { type: string }
+                  changeType: { type: string, enum: [UPGRADED, ADDED, REMOVED] }
+                  fromVersion: { type: string, nullable: true }
+                  toVersion: { type: string, nullable: true }
+                  originType: { type: string }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    ConfidenceLevel:
+      type: string
+      enum: [HIGH, MEDIUM, LOW, UNKNOWN]
+
+    ImpactEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [analysisId, overallRisk, impactSignatures, findings, limitations]
+          properties:
+            analysisId: { type: string, format: uuid }
+            overallRisk: { type: string, enum: [LOW, MEDIUM, HIGH, UNKNOWN] }
+            impactSignatures:
+              type: array
+              items:
+                type: object
+                required: [signatureId, sha256, groupLabel, representativeContext, contextCount]
+                properties:
+                  signatureId: { type: string }
+                  sha256: { type: string }
+                  groupLabel: { type: string }
+                  representativeContext: { type: string }
+                  contextCount: { type: integer }
+            findings:
+              type: array
+              items:
+                type: object
+                required: [id, findingType, severity, confidence, title, description, affectedDependency, affectedSymbols, limitations]
+                properties:
+                  id: { type: string, format: uuid }
+                  findingType: { type: string, enum: [API_COMPATIBILITY, SOURCE_USAGE, DEPENDENCY_CONFLICT] }
+                  severity: { type: string, enum: [INFO, LOW, MEDIUM, HIGH, CRITICAL] }
+                  confidence: { $ref: '#/components/schemas/ConfidenceLevel' }
+                  title: { type: string }
+                  description: { type: string }
+                  affectedDependency: { type: string }
+                  affectedSymbols:
+                    type: array
+                    items: { type: string }
+                  limitations: { type: string }
+            limitations:
+              type: array
+              items: { type: string }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    ValidationStatus:
+      type: string
+      enum: [NOT_REQUESTED, NOT_PERFORMED, SKIPPED, BLOCKED, PASSED, FAILED, TIMED_OUT]
+
+    ValidationEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [analysisId, status, requested, reason]
+          properties:
+            analysisId: { type: string, format: uuid }
+            status: { $ref: '#/components/schemas/ValidationStatus' }
+            requested: { type: boolean }
+            goal: { type: string, nullable: true }
+            exitCode: { type: integer, nullable: true }
+            sandboxImageDigest: { type: string, nullable: true }
+            reason: { type: string }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    ReportMetadataEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [reportId, analysisId, format, status, sha256Checksum, generatedAt, expiresAt, downloadUrl]
+          properties:
+            reportId: { type: string, format: uuid }
+            analysisId: { type: string, format: uuid }
+            format: { type: string, enum: [PDF] }
+            status: { type: string, enum: [GENERATING, READY, FAILED, EXPIRED] }
+            sha256Checksum: { type: string }
+            generatedAt: { type: string, format: date-time }
+            expiresAt: { type: string, format: date-time }
+            downloadUrl: { type: string }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+    AnalysisResultSummaryEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [analysisId, jobId, commitSha, outcome, overallRisk, validationStatus]
+          properties:
+            analysisId: { type: string, format: uuid }
+            jobId: { type: string, format: uuid }
+            commitSha: { type: string }
+            outcome: { type: string, enum: [SUCCEEDED, PARTIAL, FAILED] }
+            overallRisk: { type: string, enum: [LOW, MEDIUM, HIGH, UNKNOWN] }
+            validationStatus: { $ref: '#/components/schemas/ValidationStatus' }
+        meta: { $ref: '#/components/schemas/Meta' }
+
+  responses:
+    BadRequest:
+      description: Validation or malformed request error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Unauthorized:
+      description: Missing or invalid authentication
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Forbidden:
+      description: Authenticated user lacks permission or CSRF origin check failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    NotFound:
+      description: Resource not found or concealed by ownership policy
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Conflict:
+      description: Invalid state transition or idempotency conflict
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    TooManyRequests:
+      description: Rate limit or quota exceeded
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/register:
+    post:
+      operationId: registerUser
+      tags: [Auth]
+      security: []
+      summary: Register a new user account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, displayName]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 12 }
+                displayName: { type: string, maxLength: 120 }
+      responses:
+        '201':
+          description: Account created and session issued
+          headers:
+            Set-Cookie:
+              description: HttpOnly refresh token cookie (ug_refresh)
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponseEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/login:
+    post:
+      operationId: loginUser
+      tags: [Auth]
+      security: []
+      summary: Authenticate user and issue in-memory access token + HttpOnly refresh cookie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200':
+          description: Authenticated
+          headers:
+            Set-Cookie:
+              description: HttpOnly refresh token cookie (ug_refresh)
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponseEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/refresh:
+    post:
+      operationId: refreshSession
+      tags: [Auth]
+      security: []
+      summary: Rotate refresh cookie (with reuse detection) and issue new access token
+      responses:
+        '200':
+          description: Token refreshed
+          headers:
+            Set-Cookie:
+              description: Rotated HttpOnly refresh token cookie (ug_refresh)
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponseEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /auth/logout:
+    post:
+      operationId: logoutUser
+      tags: [Auth]
+      summary: Revoke current refresh session and clear cookie
+      responses:
+        '204':
+          description: Logged out
+          headers:
+            Set-Cookie:
+              description: Cleared ug_refresh cookie (Max-Age=0)
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /users/me:
+    get:
+      operationId: getCurrentUser
+      tags: [Users]
+      summary: Get current authenticated user profile
+      responses:
+        '200':
+          description: Current user profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /github/authorize:
+    get:
+      operationId: initiateGitHubAuthorization
+      tags: [GitHub]
+      summary: Initiate GitHub App user-authorized OAuth flow
+      responses:
+        '200':
+          description: GitHub authorization URL with cryptographic state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitHubAuthorizeEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /github/callback:
+    get:
+      operationId: handleGitHubCallback
+      tags: [GitHub]
+      summary: Handle GitHub App OAuth callback and persist encrypted grant
+      parameters:
+        - name: code
+          in: query
+          required: true
+          schema: { type: string }
+        - name: state
+          in: query
+          required: true
+          schema: { type: string }
+        - name: installation_id
+          in: query
+          required: false
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: GitHub grant linked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitHubGrantEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /github/installations:
+    get:
+      operationId: listGitHubInstallations
+      tags: [GitHub]
+      summary: List GitHub App installations authorized for the current user
+      responses:
+        '200':
+          description: Linked GitHub App installations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitHubGrantListEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /projects:
+    get:
+      operationId: listProjects
+      tags: [Projects]
+      summary: List projects owned by current user
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Paginated projects
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectListEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      operationId: createProject
+      tags: [Projects]
+      summary: Create a new project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 120 }
+                description: { type: string }
+      responses:
+        '201':
+          description: Project created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /projects/{projectId}:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getProject
+      tags: [Projects]
+      summary: Get project by ID
+      responses:
+        '200':
+          description: Project details
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updateProject
+      tags: [Projects]
+      summary: Update project metadata
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 120 }
+                description: { type: string }
+      responses:
+        '200':
+          description: Project updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      operationId: deleteProject
+      tags: [Projects]
+      summary: Delete project
+      responses:
+        '204': { description: Project deleted }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /projects/{projectId}/repositories:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listProjectRepositories
+      tags: [Repositories]
+      summary: List connected repositories for a project
+      responses:
+        '200':
+          description: Repository connections
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepositoryConnectionListEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: connectRepository
+      tags: [Repositories]
+      summary: Connect an accessible GitHub repository
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [repositoryUrl]
+              properties:
+                repositoryUrl: { type: string, format: uri }
+                grantId: { type: string, format: uuid, nullable: true }
+      responses:
+        '201':
+          description: Repository connected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepositoryConnectionEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /repositories/{repositoryId}:
+    parameters:
+      - name: repositoryId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      operationId: disconnectRepository
+      tags: [Repositories]
+      summary: Disconnect repository
+      responses:
+        '204': { description: Disconnected }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /repositories/{repositoryId}/refs:
+    parameters:
+      - name: repositoryId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listRepositoryRefs
+      tags: [Repositories]
+      summary: List permitted branches/tags and resolved commit SHAs
+      responses:
+        '200':
+          description: Repository refs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepositoryRefListEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /repositories/{repositoryId}/discovery:
+    parameters:
+      - name: repositoryId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getRepositoryDiscovery
+      tags: [Discovery]
+      summary: Get latest Maven project, POM, and profile discovery for repository
+      responses:
+        '200':
+          description: Discovery snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiscoveryEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: Unsupported build system (e.g., non-Maven)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  /repositories/{repositoryId}/analyses:
+    parameters:
+      - name: repositoryId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listRepositoryAnalyses
+      tags: [Jobs]
+      summary: List analysis job history for repository
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Paginated analysis jobs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalysisJobListEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: submitAnalysisJob
+      tags: [Jobs]
+      summary: Submit asynchronous Maven upgrade analysis job
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ref]
+              properties:
+                ref: { type: string }
+                commitSha: { type: string, nullable: true }
+                targetUpgrades:
+                  type: array
+                  items:
+                    type: object
+                    required: [groupId, artifactId, targetVersion]
+                    properties:
+                      groupId: { type: string }
+                      artifactId: { type: string }
+                      targetVersion: { type: string }
+                analysisOptions:
+                  type: object
+                  properties:
+                    resolveTransitives: { type: boolean, default: true }
+                    includeApiImpact: { type: boolean, default: true }
+                    runBuildValidation: { type: boolean, default: false }
+      responses:
+        '202':
+          description: Job accepted and queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobAcceptedEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /jobs/{jobId}:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getAnalysisJob
+      tags: [Jobs]
+      summary: Get analysis job status and current stage
+      responses:
+        '200':
+          description: Job status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalysisJobEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /jobs/{jobId}/events:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listAnalysisJobEvents
+      tags: [Jobs]
+      summary: Get bounded ordered job progress events
+      responses:
+        '200':
+          description: Job events
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobEventListEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /jobs/{jobId}/cancel:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: cancelAnalysisJob
+      tags: [Jobs]
+      summary: Request cancellation of queued or running job
+      responses:
+        '200':
+          description: Cancellation requested
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalysisJobEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /jobs/{jobId}/retry:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: retryAnalysisJob
+      tags: [Jobs]
+      summary: Retry eligible failed job
+      responses:
+        '202':
+          description: Job re-queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobAcceptedEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /jobs/{jobId}/result:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getAnalysisJobResult
+      tags: [Analyses]
+      summary: Get analysis result summary when job reaches terminal state
+      responses:
+        '200':
+          description: Analysis summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalysisResultSummaryEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /analyses/{analysisId}/dependencies:
+    parameters:
+      - name: analysisId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - $ref: '#/components/parameters/PageParam'
+      - $ref: '#/components/parameters/SizeParam'
+    get:
+      operationId: getAnalysisDependencies
+      tags: [Analyses]
+      summary: Get resolved dependency graph nodes and edges
+      responses:
+        '200':
+          description: Dependency graph
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DependencyGraphEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /analyses/{analysisId}/upgrade-candidates:
+    parameters:
+      - name: analysisId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getAnalysisUpgradeCandidates
+      tags: [Analyses]
+      summary: Get discovered upgrade candidates and metadata sources
+      responses:
+        '200':
+          description: Upgrade candidates
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UpgradeCandidatesEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /analyses/{analysisId}/diff:
+    parameters:
+      - name: analysisId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getAnalysisDiff
+      tags: [Analyses]
+      summary: Get before/after dependency graph comparison
+      responses:
+        '200':
+          description: Dependency diff
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DependencyDiffEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /analyses/{analysisId}/impact:
+    parameters:
+      - name: analysisId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getAnalysisImpact
+      tags: [Analyses]
+      summary: Get impact signatures, context groups, API/source findings, and confidence
+      responses:
+        '200':
+          description: Impact findings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImpactEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /analyses/{analysisId}/validation:
+    parameters:
+      - name: analysisId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getAnalysisValidation
+      tags: [Analyses]
+      summary: Get build validation outcome (including NOT_REQUESTED / NOT_PERFORMED / BLOCKED)
+      responses:
+        '200':
+          description: Validation outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /analyses/{analysisId}/report:
+    parameters:
+      - name: analysisId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getAnalysisReport
+      tags: [Reports]
+      summary: Get report metadata or download PDF (Accept application/pdf)
+      responses:
+        '200':
+          description: Report metadata JSON or PDF binary stream
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportMetadataEnvelope' }
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }

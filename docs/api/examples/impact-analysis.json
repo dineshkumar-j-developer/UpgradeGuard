@@ -1,0 +1,36 @@
+{
+  "response_200": {
+    "data": {
+      "analysisId": "550e8400-e29b-41d4-a716-446655440060",
+      "overallRisk": "LOW",
+      "impactSignatures": [
+        {
+          "signatureId": "sig_01",
+          "sha256": "698d0ec1a3b2f1e094c2d11b89a0c7f2e1d5f9a8c3b2a10987654321fedcba98",
+          "groupLabel": "group-1",
+          "representativeContext": "windows-jdk21",
+          "contextCount": 1
+        }
+      ],
+      "findings": [
+        {
+          "id": "550e8400-e29b-41d4-a716-446655440090",
+          "findingType": "API_COMPATIBILITY",
+          "severity": "INFO",
+          "confidence": "HIGH",
+          "title": "No binary/source breaking API changes detected",
+          "description": "Revapi comparison between 4.2.0 and 4.2.1 found 0 breaking changes.",
+          "affectedDependency": "org.springframework.boot:spring-boot-starter-actuator",
+          "affectedSymbols": [],
+          "limitations": "Reflection and runtime configuration changes are not statically verified."
+        }
+      ],
+      "limitations": [
+        "Dynamic classloading and Spring auto-configuration behavior are not statically analyzed."
+      ]
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440090"
+    }
+  }
+}

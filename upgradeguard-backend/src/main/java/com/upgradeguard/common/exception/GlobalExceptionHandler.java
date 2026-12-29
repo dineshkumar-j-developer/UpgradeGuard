@@ -1,16 +1,26 @@
-
 package com.upgradeguard.common.exception;
 
+import com.upgradeguard.common.response.ErrorEnvelope;
+import com.upgradeguard.common.response.ErrorEnvelope.ErrorDetail;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import com.upgradeguard.analysis.exception.AnalysisNotFoundException;
 import com.upgradeguard.analysis.exception.AnalysisPersistenceException;
 import com.upgradeguard.dependency.service.DependencyContextGraphApiService;
+
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+
 import org.springframework.http.converter.HttpMessageNotReadableException;
+
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+
+import java.util.List;
+import java.util.regex.Pattern;
 
 import java.io.IOException;
 import java.util.HashMap;
@@ -19,41 +29,69 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    @ExceptionHandler(ProjectNotFoundException.class)
-    public ResponseEntity<ProblemDetail> handleProjectNotFound(
-            ProjectNotFoundException exception) {
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private static final Pattern TOKEN_PATTERN = Pattern.compile("(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|Bearer\\s+[A-Za-z0-9._-]+)");
+    private static final Pattern USERINFO_PATTERN = Pattern.compile("(https?://)([^/@\\s]+)@");
 
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-                HttpStatus.NOT_FOUND,
-                exception.getMessage()
-        );
+    public static String sanitize(String input) {
+        if (input == null) {
+            return null;
+        }
+        String masked = TOKEN_PATTERN.matcher(input).replaceAll("[REDACTED]");
+        return USERINFO_PATTERN.matcher(masked).replaceAll("$1[REDACTED]@");
+    }
 
-        problem.setTitle("Project Not Found");
+    @ExceptionHandler({ProjectNotFoundException.class, ResourceNotFoundException.class})
+    public ResponseEntity<ErrorEnvelope> handleNotFound(RuntimeException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(ErrorEnvelope.of("NOT_FOUND", sanitize(ex.getMessage()), List.of()));
+    }
 
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
+    @ExceptionHandler({BadRequestException.class, IllegalArgumentException.class})
+    public ResponseEntity<ErrorEnvelope> handleBadRequest(RuntimeException ex) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ErrorEnvelope.of("BAD_REQUEST", sanitize(ex.getMessage()), List.of()));
+    }
+
+    @ExceptionHandler(UnauthorizedException.class)
+    public ResponseEntity<ErrorEnvelope> handleUnauthorized(UnauthorizedException ex) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(ErrorEnvelope.of("UNAUTHORIZED", sanitize(ex.getMessage()), List.of()));
+    }
+
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<ErrorEnvelope> handleForbidden(ForbiddenException ex) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ErrorEnvelope.of("FORBIDDEN", sanitize(ex.getMessage()), List.of()));
+    }
+
+    @ExceptionHandler(ConflictException.class)
+    public ResponseEntity<ErrorEnvelope> handleConflict(ConflictException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ErrorEnvelope.of("CONFLICT", sanitize(ex.getMessage()), List.of()));
+    }
+
+    @ExceptionHandler(RateLimitExceededException.class)
+    public ResponseEntity<ErrorEnvelope> handleRateLimit(RateLimitExceededException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
+                .body(ErrorEnvelope.of("RATE_LIMIT_EXCEEDED", sanitize(ex.getMessage()), List.of()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<ProblemDetail> handleValidationErrors(
-            MethodArgumentNotValidException exception
-    ) {
-        Map<String, String> errors = new HashMap<>();
+    public ResponseEntity<ErrorEnvelope> handleValidationErrors(MethodArgumentNotValidException ex) {
+        List<ErrorDetail> details = ex.getBindingResult().getFieldErrors().stream()
+                .map(error -> new ErrorDetail(error.getField(), error.getDefaultMessage()))
+                .toList();
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ErrorEnvelope.of("VALIDATION_ERROR", "One or more validation errors occurred.", details));
+    }
 
-        exception.getBindingResult()
-                .getFieldErrors()
-                .forEach(error ->
-                        errors.put(error.getField(), error.getDefaultMessage())
-                );
-
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-                HttpStatus.BAD_REQUEST,
-                "One or more validation errors occurred."
-        );
-
-        problem.setTitle("Validation Failed");
-        problem.setProperty("errors", errors);
-
-        return ResponseEntity.badRequest().body(problem);
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ErrorEnvelope> handleUnexpected(Exception ex) {
+        log.error("Unhandled exception: {}", sanitize(ex.getMessage()));
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(ErrorEnvelope.of("INTERNAL_ERROR", "An unexpected error occurred.", List.of()));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

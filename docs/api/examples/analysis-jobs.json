@@ -1,0 +1,47 @@
+{
+  "submit_request": {
+    "ref": "main",
+    "commitSha": null,
+    "targetUpgrades": [
+      {
+        "groupId": "org.springframework.boot",
+        "artifactId": "spring-boot-starter-actuator",
+        "targetVersion": "4.2.1"
+      }
+    ],
+    "analysisOptions": {
+      "resolveTransitives": true,
+      "includeApiImpact": true,
+      "runBuildValidation": false
+    }
+  },
+  "submit_response_202": {
+    "data": {
+      "jobId": "550e8400-e29b-41d4-a716-446655440050",
+      "status": "QUEUED",
+      "statusUrl": "/api/v1/jobs/550e8400-e29b-41d4-a716-446655440050"
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440051"
+    }
+  },
+  "status_response_200": {
+    "data": {
+      "id": "550e8400-e29b-41d4-a716-446655440050",
+      "repositoryId": "550e8400-e29b-41d4-a716-446655440030",
+      "requestedRef": "main",
+      "resolvedCommitSha": "3be767b4d6ebde5e331302c546d31a3e6884737c",
+      "status": "RUNNING",
+      "stage": "DEPENDENCY_RESOLUTION",
+      "progressPercent": null,
+      "analysisId": null,
+      "createdAt": "2026-12-28T10:10:00Z",
+      "startedAt": "2026-12-28T10:10:02Z",
+      "finishedAt": null,
+      "errorCode": null
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440052"
+    }
+  }
+}

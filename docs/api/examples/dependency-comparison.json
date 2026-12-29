@@ -1,0 +1,28 @@
+{
+  "response_200": {
+    "data": {
+      "analysisId": "550e8400-e29b-41d4-a716-446655440060",
+      "baselineStatus": "SUCCEEDED",
+      "candidateStatus": "SUCCEEDED",
+      "summary": {
+        "upgradedCount": 1,
+        "addedCount": 0,
+        "removedCount": 0,
+        "unchangedCount": 157
+      },
+      "changes": [
+        {
+          "groupId": "org.springframework.boot",
+          "artifactId": "spring-boot-starter-actuator",
+          "changeType": "UPGRADED",
+          "fromVersion": "4.2.0",
+          "toVersion": "4.2.1",
+          "originType": "DEPENDENCY_MANAGEMENT_OVERRIDE"
+        }
+      ]
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440080"
+    }
+  }
+}

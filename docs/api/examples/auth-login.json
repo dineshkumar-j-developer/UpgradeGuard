@@ -1,0 +1,31 @@
+{
+  "request": {
+    "email": "developer@upgradeguard.dev",
+    "password": "ExampleStrongPassword!2026"
+  },
+  "response_200": {
+    "data": {
+      "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example",
+      "tokenType": "Bearer",
+      "expiresInSeconds": 900,
+      "user": {
+        "id": "550e8400-e29b-41d4-a716-446655440001",
+        "email": "developer@upgradeguard.dev",
+        "displayName": "Dinesh Kumar",
+        "status": "ACTIVE",
+        "createdAt": "2026-12-28T10:00:00Z"
+      }
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440001"
+    }
+  },
+  "response_401": {
+    "error": {
+      "code": "INVALID_CREDENTIALS",
+      "message": "Invalid email or password.",
+      "details": [],
+      "requestId": "660e8400-e29b-41d4-a716-446655440002"
+    }
+  }
+}

@@ -1,0 +1,112 @@
+name: UpgradeGuard CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret Scanning
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  openapi-lint:
+    name: OpenAPI 3.0 Contract Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docs/api/openapi.yaml
+        run: npx --yes @redocly/cli lint docs/api/openapi.yaml
+
+  backend-unit-test:
+    name: Backend Unit Tests (Offline)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: upgradeguard-backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Grant execute permission for mvnw
+        run: chmod +x mvnw
+      - name: Run offline unit tests (excluding integration, network, docker)
+        run: ./mvnw test -B -DexcludedGroups=integration,network,docker
+
+  backend-integration-test:
+    name: Backend PostgreSQL Integration Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: upgradeguard_test
+          POSTGRES_USER: upgradeguard_test
+          POSTGRES_PASSWORD: upgradeguard_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U upgradeguard_test -d upgradeguard_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    defaults:
+      run:
+        working-directory: upgradeguard-backend
+    env:
+      DB_URL: jdbc:postgresql://localhost:5432/upgradeguard_test
+      DB_USERNAME: upgradeguard_test
+      DB_PASSWORD: upgradeguard_test_password
+      JWT_SIGNING_SECRET: ci-test-only-signing-secret-minimum-32-bytes-long
+      GITHUB_TOKEN: ""
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Grant execute permission for mvnw
+        run: chmod +x mvnw
+      - name: Run PostgreSQL integration tests (Flyway, JPA, Auth, IDOR, Job Concurrency)
+        run: ./mvnw test -B -Dgroups=integration -Dspring.profiles.active=test
+
+  frontend-check:
+    name: Frontend Lint, Typecheck & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: upgradeguard-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: upgradeguard-frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Production build
+        run: npm run build

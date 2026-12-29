@@ -1,0 +1,16 @@
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/upgradeguard_test}
+    username: ${DB_USERNAME:upgradeguard_test}
+    password: ${DB_PASSWORD:upgradeguard_test_password}
+  jpa:
+    show-sql: false
+
+upgradeguard:
+  validation:
+    enabled: false
+  auth:
+    jwt-secret: ${JWT_SIGNING_SECRET:ci-test-only-signing-secret-minimum-32-bytes-long}
+    cookie-secure: false
+  github:
+    token-encryption-key: ${GITHUB_TOKEN_ENCRYPTION_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}

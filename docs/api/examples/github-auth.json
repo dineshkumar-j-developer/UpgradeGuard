@@ -1,0 +1,22 @@
+{
+  "authorize_response_200": {
+    "data": {
+      "authorizationUrl": "https://github.com/login/oauth/authorize?client_id=Iv1.example&state=crypto_nonce_123"
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440010"
+    }
+  },
+  "callback_response_200": {
+    "data": {
+      "grantId": "550e8400-e29b-41d4-a716-446655440011",
+      "githubInstallationId": 98765432,
+      "githubAccountLogin": "dineshkumar-j-developer",
+      "status": "ACTIVE",
+      "connectedAt": "2026-12-28T10:04:00Z"
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440012"
+    }
+  }
+}

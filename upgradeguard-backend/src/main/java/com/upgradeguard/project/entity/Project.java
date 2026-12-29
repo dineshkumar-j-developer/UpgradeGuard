@@ -22,6 +22,12 @@ public class Project {
     @Column(name = "repository_url")
     private String repositoryUrl;
 
+    @Column(name = "owner_user_id")
+    private UUID ownerUserId;
+
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -35,6 +41,12 @@ public class Project {
         this.name = name;
         this.description = description;
         this.repositoryUrl = repositoryUrl;
+    }
+
+    public Project(UUID ownerUserId, String name, String description) {
+        this.ownerUserId = ownerUserId;
+        this.name = name;
+        this.description = description;
     }
 
     @PrePersist
@@ -83,5 +95,17 @@ public class Project {
 
     public void setRepositoryUrl(String repositoryUrl) {
         this.repositoryUrl = repositoryUrl;
+    }
+
+    public UUID getOwnerUserId() {
+        return ownerUserId;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void markDeleted(Instant deletedAt) {
+        this.deletedAt = deletedAt;
     }
 }
