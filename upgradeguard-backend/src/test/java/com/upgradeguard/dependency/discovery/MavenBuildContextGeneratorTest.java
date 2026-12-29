@@ -153,4 +153,50 @@ class MavenBuildContextGeneratorTest {
                 .anyMatch(d -> d.message().contains("regex-os")
                         && d.message().contains("Regex OS version")));
     }
+
+    @Test
+    void shouldGenerateDeterministicOrderRegardlessOfInputProfileOrder() throws Exception {
+        String pom = """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                    <modelVersion>4.0.0</modelVersion>
+                    <groupId>com.example</groupId>
+                    <artifactId>order-test</artifactId>
+                    <version>1.0.0</version>
+                    <profiles>
+                        <profile><id>zeta</id></profile>
+                        <profile><id>alpha</id><activation><jdk>17</jdk></activation></profile>
+                        <profile><id>beta</id><activation><os><family>unix</family></os></activation></profile>
+                    </profiles>
+                </project>
+                """;
+
+        List<MavenProfileDefinition> forward =
+                new MavenProfileDiscovery().discover(pom, "pom.xml");
+        List<MavenProfileDefinition> reversed = List.of(
+                forward.get(2),
+                forward.get(1),
+                forward.get(0)
+        );
+
+        BuildContextGenerationResult resA = generator.generate(forward);
+        BuildContextGenerationResult resB = generator.generate(reversed);
+
+        assertEquals(resA.contexts(), resB.contexts());
+    }
+
+    @Test
+    void shouldHandleEmptyAndNullInputsAndRejectInvalidMaxContexts() {
+        BuildContextGenerationResult empty = generator.generate(List.of());
+        assertEquals(1, empty.contexts().size());
+        assertFalse(empty.truncated());
+        assertEquals("ctx-1", empty.contexts().get(0).contextId());
+
+        BuildContextGenerationResult nullInput = generator.generate(null);
+        assertEquals(1, nullInput.contexts().size());
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> generator.generate(List.of(), null, 0)
+        );
+    }
 }

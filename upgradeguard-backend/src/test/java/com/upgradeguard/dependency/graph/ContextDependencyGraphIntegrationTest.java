@@ -302,6 +302,286 @@ class ContextDependencyGraphIntegrationTest {
                 .anyMatch(d -> d.message().contains("does-not-exist")));
     }
 
+    @Test
+    void shouldOmitOptionalTransitiveAndApplyFirstDeclarationAndScopePropagation() throws Exception {
+        // lib-a:1.0 -> shared:1.0 (depth 2, declared first), opt-lib:1.0 (optional)
+        installPom("com.test", "lib-a", "1.0", """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                    <modelVersion>4.0.0</modelVersion>
+                    <groupId>com.test</groupId>
+                    <artifactId>lib-a</artifactId>
+                    <version>1.0</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.test</groupId>
+                            <artifactId>shared</artifactId>
+                            <version>1.0</version>
+                        </dependency>
+                        <dependency>
+                            <groupId>com.test</groupId>
+                            <artifactId>opt-lib</artifactId>
+                            <version>1.0</version>
+                            <optional>true</optional>
+                        </dependency>
+                    </dependencies>
+                </project>
+                """);
+        // lib-b:1.0 -> shared:2.0 (depth 2, declared second)
+        installPom("com.test", "lib-b", "1.0", """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                    <modelVersion>4.0.0</modelVersion>
+                    <groupId>com.test</groupId>
+                    <artifactId>lib-b</artifactId>
+                    <version>1.0</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.test</groupId>
+                            <artifactId>shared</artifactId>
+                            <version>2.0</version>
+                        </dependency>
+                    </dependencies>
+                </project>
+                """);
+        installSimplePom("com.test", "shared", "1.0");
+        installSimplePom("com.test", "shared", "2.0");
+        installSimplePom("com.test", "opt-lib", "1.0");
+
+        String appPom = """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                    <modelVersion>4.0.0</modelVersion>
+                    <groupId>com.test</groupId>
+                    <artifactId>mediation-details-app</artifactId>
+                    <version>1.0</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.test</groupId>
+                            <artifactId>lib-a</artifactId>
+                            <version>1.0</version>
+                            <scope>runtime</scope>
+                        </dependency>
+                        <dependency>
+                            <groupId>com.test</groupId>
+                            <artifactId>lib-b</artifactId>
+                            <version>1.0</version>
+                            <scope>runtime</scope>
+                        </dependency>
+                    </dependencies>
+                </project>
+                """;
+
+        List<ContextDependencyGraph> graphs = service.resolveAllContextGraphs(
+                List.of(new BuildFileContent("pom.xml", "pom.xml", BuildTool.MAVEN, DependencyFileRole.ROOT_BUILD, appPom)),
+                null,
+                10,
+                resolverConfig
+        );
+
+        ModuleDependencyGraph module = graphs.get(0).moduleGraphs().get(0);
+        assertTrue(module.complete());
+        // Optional transitive dependency must be omitted.
+        assertFalse(module.nodes().stream()
+                .anyMatch(n -> n.coordinate().artifactId().equals("opt-lib")));
+        // First declaration wins at equal depth (shared:1.0 over shared:2.0).
+        DependencyGraphNode sharedNode = module.nodes().stream()
+                .filter(n -> n.coordinate().artifactId().equals("shared"))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("1.0", sharedNode.coordinate().version());
+        assertEquals("runtime", sharedNode.scope());
+        assertEquals(2, sharedNode.depth());
+        assertTrue(module.versionConflicts().stream()
+                .anyMatch(c -> c.versionlessKey().equals("com.test:shared:jar")
+                        && "1.0".equals(c.selectedVersion())
+                        && "2.0".equals(c.overriddenVersion())
+                        && "FIRST_DECLARATION".equals(c.reason())));
+    }
+
+    @Test
+    void shouldPreservePartialGraphForMissingTransitiveAndInvalidDescriptor() throws Exception {
+        installPom("com.test", "good-lib", "1.0", """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                    <modelVersion>4.0.0</modelVersion>
+                    <groupId>com.test</groupId>
+                    <artifactId>good-lib</artifactId>
+                    <version>1.0</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.test</groupId>
+                            <artifactId>missing-transitive</artifactId>
+                            <version>1.0</version>
+                        </dependency>
+                    </dependencies>
+                </project>
+                """);
+        installPom("com.test", "corrupt-lib", "1.0", "<project><broken></project>");
+
+        String appPom = """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                    <modelVersion>4.0.0</modelVersion>
+                    <groupId>com.test</groupId>
+                    <artifactId>partial-graph-app</artifactId>
+                    <version>1.0</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.test</groupId>
+                            <artifactId>good-lib</artifactId>
+                            <version>1.0</version>
+                        </dependency>
+                        <dependency>
+                            <groupId>com.test</groupId>
+                            <artifactId>corrupt-lib</artifactId>
+                            <version>1.0</version>
+                        </dependency>
+                    </dependencies>
+                </project>
+                """;
+
+        List<ContextDependencyGraph> graphs = service.resolveAllContextGraphs(
+                List.of(new BuildFileContent("pom.xml", "pom.xml", BuildTool.MAVEN, DependencyFileRole.ROOT_BUILD, appPom)),
+                null,
+                10,
+                resolverConfig
+        );
+
+        ContextDependencyGraph graph = graphs.get(0);
+        assertFalse(graph.complete());
+        ModuleDependencyGraph module = graph.moduleGraphs().get(0);
+        assertFalse(module.complete());
+        // Good direct node is preserved as resolved.
+        assertTrue(module.nodes().stream()
+                .anyMatch(n -> n.coordinate().artifactId().equals("good-lib") && n.resolved()));
+        // Corrupt and missing transitive artifacts are reported as unresolved.
+        assertTrue(module.unresolvedArtifacts().stream()
+                .anyMatch(u -> u.coordinates().contains("missing-transitive")));
+        assertTrue(module.unresolvedArtifacts().stream()
+                .anyMatch(u -> u.coordinates().contains("corrupt-lib")));
+        assertTrue(module.nodes().stream()
+                .filter(n -> n.coordinate().artifactId().equals("corrupt-lib"))
+                .noneMatch(DependencyGraphNode::resolved));
+    }
+
+    @Test
+    void shouldKeepSeparateModuleGraphsForMultiModuleProjectWithImportedBom() throws Exception {
+        installPom("com.test", "corp-bom", "1.0", """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                    <modelVersion>4.0.0</modelVersion>
+                    <groupId>com.test</groupId>
+                    <artifactId>corp-bom</artifactId>
+                    <version>1.0</version>
+                    <packaging>pom</packaging>
+                    <dependencyManagement>
+                        <dependencies>
+                            <dependency>
+                                <groupId>com.test</groupId>
+                                <artifactId>bom-lib</artifactId>
+                                <version>4.2.0</version>
+                            </dependency>
+                        </dependencies>
+                    </dependencyManagement>
+                </project>
+                """);
+        installSimplePom("com.test", "bom-lib", "4.2.0");
+        installSimplePom("com.test", "mod-a-only", "1.0");
+        installSimplePom("com.test", "mod-b-only", "1.0");
+
+        String rootPom = """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                    <modelVersion>4.0.0</modelVersion>
+                    <groupId>com.test</groupId>
+                    <artifactId>multi-root</artifactId>
+                    <version>1.0</version>
+                    <packaging>pom</packaging>
+                    <modules>
+                        <module>mod-a</module>
+                        <module>mod-b</module>
+                    </modules>
+                    <dependencyManagement>
+                        <dependencies>
+                            <dependency>
+                                <groupId>com.test</groupId>
+                                <artifactId>corp-bom</artifactId>
+                                <version>1.0</version>
+                                <type>pom</type>
+                                <scope>import</scope>
+                            </dependency>
+                        </dependencies>
+                    </dependencyManagement>
+                </project>
+                """;
+        String modAPom = """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                    <modelVersion>4.0.0</modelVersion>
+                    <parent>
+                        <groupId>com.test</groupId>
+                        <artifactId>multi-root</artifactId>
+                        <version>1.0</version>
+                        <relativePath>../pom.xml</relativePath>
+                    </parent>
+                    <artifactId>mod-a</artifactId>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.test</groupId>
+                            <artifactId>bom-lib</artifactId>
+                        </dependency>
+                        <dependency>
+                            <groupId>com.test</groupId>
+                            <artifactId>mod-a-only</artifactId>
+                            <version>1.0</version>
+                        </dependency>
+                    </dependencies>
+                </project>
+                """;
+        String modBPom = """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                    <modelVersion>4.0.0</modelVersion>
+                    <parent>
+                        <groupId>com.test</groupId>
+                        <artifactId>multi-root</artifactId>
+                        <version>1.0</version>
+                        <relativePath>../pom.xml</relativePath>
+                    </parent>
+                    <artifactId>mod-b</artifactId>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.test</groupId>
+                            <artifactId>mod-b-only</artifactId>
+                            <version>1.0</version>
+                        </dependency>
+                    </dependencies>
+                </project>
+                """;
+
+        List<ContextDependencyGraph> graphs = service.resolveAllContextGraphs(
+                List.of(
+                        new BuildFileContent("pom.xml", "pom.xml", BuildTool.MAVEN, DependencyFileRole.ROOT_BUILD, rootPom),
+                        new BuildFileContent("pom.xml", "mod-a/pom.xml", BuildTool.MAVEN, DependencyFileRole.MODULE_BUILD, modAPom),
+                        new BuildFileContent("pom.xml", "mod-b/pom.xml", BuildTool.MAVEN, DependencyFileRole.MODULE_BUILD, modBPom)
+                ),
+                null,
+                10,
+                resolverConfig
+        );
+
+        assertEquals(1, graphs.size());
+        ContextDependencyGraph ctxGraph = graphs.get(0);
+        assertTrue(ctxGraph.complete());
+        assertEquals(3, ctxGraph.moduleGraphs().size());
+
+        ModuleDependencyGraph modA = ctxGraph.moduleGraphs().stream()
+                .filter(m -> "mod-a/pom.xml".equals(m.sourceFile()))
+                .findFirst().orElseThrow();
+        ModuleDependencyGraph modB = ctxGraph.moduleGraphs().stream()
+                .filter(m -> "mod-b/pom.xml".equals(m.sourceFile()))
+                .findFirst().orElseThrow();
+
+        assertTrue(modA.nodes().stream().anyMatch(n -> "bom-lib".equals(n.coordinate().artifactId())
+                && "4.2.0".equals(n.coordinate().version())));
+        assertTrue(modA.nodes().stream().anyMatch(n -> "mod-a-only".equals(n.coordinate().artifactId())));
+        assertFalse(modA.nodes().stream().anyMatch(n -> "mod-b-only".equals(n.coordinate().artifactId())));
+        assertTrue(modB.nodes().stream().anyMatch(n -> "mod-b-only".equals(n.coordinate().artifactId())));
+        assertFalse(modB.nodes().stream().anyMatch(n -> "mod-a-only".equals(n.coordinate().artifactId())));
+    }
+
     private void installSimplePom(String groupId, String artifactId, String version)
             throws IOException {
         installPom(groupId, artifactId, version, """

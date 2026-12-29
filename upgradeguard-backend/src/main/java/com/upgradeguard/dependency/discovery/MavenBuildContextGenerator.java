@@ -54,8 +54,16 @@ public class MavenBuildContextGenerator {
             );
         }
 
-        List<MavenProfileDefinition> safeProfiles =
-                profiles == null ? List.of() : List.copyOf(profiles);
+        List<MavenProfileDefinition> safeProfiles = profiles == null
+                ? List.of()
+                : profiles.stream()
+                        .filter(Objects::nonNull)
+                        .sorted(java.util.Comparator
+                                .comparing(MavenProfileDefinition::sourceFile,
+                                        java.util.Comparator.nullsFirst(String::compareTo))
+                                .thenComparing(MavenProfileDefinition::profileId,
+                                        java.util.Comparator.nullsFirst(String::compareTo)))
+                        .toList();
 
         List<DiscoveryDiagnostic> diagnostics = new ArrayList<>();
         List<Candidate> rawCandidates = new ArrayList<>();

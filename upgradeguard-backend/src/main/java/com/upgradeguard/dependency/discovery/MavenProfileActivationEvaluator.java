@@ -7,11 +7,13 @@ import org.springframework.stereotype.Component;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Component
 public class MavenProfileActivationEvaluator {
@@ -26,8 +28,10 @@ public class MavenProfileActivationEvaluator {
 
         Map<String, List<MavenProfileDefinition>> profilesByPom =
                 profiles.stream().collect(
-                        java.util.stream.Collectors.groupingBy(
-                                MavenProfileDefinition::sourceFile
+                        Collectors.groupingBy(
+                                MavenProfileDefinition::sourceFile,
+                                LinkedHashMap::new,
+                                Collectors.toList()
                         )
                 );
 
