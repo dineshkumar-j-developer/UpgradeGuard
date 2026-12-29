@@ -1,6 +1,8 @@
 package com.upgradeguard.github.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -9,7 +11,8 @@ import java.util.UUID;
 public class GitHubOAuthState {
 
     @Id
-    @Column(name = "state_hash", length = 64)
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "state_hash", length = 64, columnDefinition = "CHAR(64)")
     private String stateHash;
 
     @Column(name = "user_id", nullable = false)
