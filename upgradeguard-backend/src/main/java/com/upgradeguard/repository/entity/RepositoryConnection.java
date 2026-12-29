@@ -12,16 +12,37 @@ public class RepositoryConnection {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(nullable = false)
+    @Column(name = "project_id", nullable = false)
     private UUID projectId;
 
-    @Column(nullable = false, length = 2048)
+    @Column(name = "repository_url", nullable = false, length = 2048)
     private String repositoryUrl;
 
     @Column(nullable = false, length = 30)
     private String provider;
 
-    @Column(nullable = false)
+    @Column(name = "installation_id")
+    private UUID installationId;
+
+    @Column(name = "grant_id")
+    private UUID grantId;
+
+    @Column(name = "provider_repository_id", length = 64)
+    private String providerRepositoryId;
+
+    @Column(name = "owner_login", length = 100)
+    private String ownerLogin;
+
+    @Column(name = "repository_name", length = 100)
+    private String repositoryName;
+
+    @Column(name = "default_branch", length = 255)
+    private String defaultBranch;
+
+    @Column(name = "connection_status", nullable = false, length = 30)
+    private String connectionStatus = "ACTIVE";
+
+    @Column(name = "connected_at", nullable = false)
     private Instant connectedAt;
 
     protected RepositoryConnection() {
@@ -37,9 +58,34 @@ public class RepositoryConnection {
         this.provider = provider;
     }
 
+    public RepositoryConnection(
+            UUID projectId,
+            String repositoryUrl,
+            String provider,
+            UUID installationId,
+            UUID grantId,
+            String providerRepositoryId,
+            String ownerLogin,
+            String repositoryName,
+            String defaultBranch
+    ) {
+        this.projectId = projectId;
+        this.repositoryUrl = repositoryUrl;
+        this.provider = provider;
+        this.installationId = installationId;
+        this.grantId = grantId;
+        this.providerRepositoryId = providerRepositoryId;
+        this.ownerLogin = ownerLogin;
+        this.repositoryName = repositoryName;
+        this.defaultBranch = defaultBranch;
+        this.connectionStatus = "ACTIVE";
+    }
+
     @PrePersist
     protected void onCreate() {
-        connectedAt = Instant.now();
+        if (connectedAt == null) {
+            connectedAt = Instant.now();
+        }
     }
 
     public UUID getId() {
@@ -58,7 +104,39 @@ public class RepositoryConnection {
         return provider;
     }
 
+    public UUID getInstallationId() {
+        return installationId;
+    }
+
+    public UUID getGrantId() {
+        return grantId;
+    }
+
+    public String getProviderRepositoryId() {
+        return providerRepositoryId;
+    }
+
+    public String getOwnerLogin() {
+        return ownerLogin;
+    }
+
+    public String getRepositoryName() {
+        return repositoryName;
+    }
+
+    public String getDefaultBranch() {
+        return defaultBranch;
+    }
+
+    public String getConnectionStatus() {
+        return connectionStatus;
+    }
+
     public Instant getConnectedAt() {
         return connectedAt;
+    }
+
+    public void setConnectionStatus(String connectionStatus) {
+        this.connectionStatus = connectionStatus;
     }
 }

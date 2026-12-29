@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 public record GitHubRepositoryResponse(
 
+        Long id,
+
         String name,
 
         @JsonProperty("full_name")

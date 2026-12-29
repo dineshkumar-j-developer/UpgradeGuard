@@ -1,0 +1,38 @@
+{
+  "create_request": {
+    "name": "spring-petclinic-eval",
+    "description": "Upgrade impact evaluation for Spring PetClinic"
+  },
+  "create_response_201": {
+    "data": {
+      "id": "550e8400-e29b-41d4-a716-446655440020",
+      "name": "spring-petclinic-eval",
+      "description": "Upgrade impact evaluation for Spring PetClinic",
+      "createdAt": "2026-12-28T10:05:00Z",
+      "updatedAt": "2026-12-28T10:05:00Z"
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440021"
+    }
+  },
+  "list_response_200": {
+    "data": [
+      {
+        "id": "550e8400-e29b-41d4-a716-446655440020",
+        "name": "spring-petclinic-eval",
+        "description": "Upgrade impact evaluation for Spring PetClinic",
+        "createdAt": "2026-12-28T10:05:00Z",
+        "updatedAt": "2026-12-28T10:05:00Z"
+      }
+    ],
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440022",
+      "pagination": {
+        "page": 0,
+        "size": 50,
+        "totalElements": 1,
+        "totalPages": 1
+      }
+    }
+  }
+}

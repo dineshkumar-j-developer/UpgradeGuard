@@ -1,0 +1,24 @@
+{
+  "response_200": {
+    "data": {
+      "repositoryId": "550e8400-e29b-41d4-a716-446655440030",
+      "commitSha": "3be767b4d6ebde5e331302c546d31a3e6884737c",
+      "buildTool": "MAVEN",
+      "pomFiles": [
+        {
+          "path": "pom.xml",
+          "role": "ROOT",
+          "packaging": "jar"
+        }
+      ],
+      "profiles": [
+        { "id": "css", "activeByDefault": false },
+        { "id": "m2e", "activeByDefault": false }
+      ],
+      "diagnostics": []
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440040"
+    }
+  }
+}

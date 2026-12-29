@@ -1,0 +1,40 @@
+name: Bug Report
+description: Report a defect in UpgradeGuard backend, frontend, or infrastructure
+title: "[BUG] "
+labels: ["bug"]
+body:
+  - type: input
+    id: task_id
+    attributes:
+      label: Related Task / Issue ID
+      placeholder: "e.g., UG-015"
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and observed behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Exact steps, API request, or fixture used to reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Component Area
+      options:
+        - Backend / Analysis Engine (M1)
+        - Frontend / UX (M2)
+        - Infrastructure / Security / CI (M3)
+    validations:
+      required: true

@@ -51,43 +51,77 @@ public class GitHubClient {
     private final HttpClient httpClient;
     private final JsonMapper jsonMapper;
     private final String githubToken;
+    private final String apiBaseUrl;
+    private final String oauthBaseUrl;
     private static final Logger log =
             LoggerFactory.getLogger(GitHubClient.class);
 
     public GitHubClient(
             JsonMapper jsonMapper,
-            @Value("${github.token}") String githubToken
+            @Value("${github.token:}") String githubToken
+    ) {
+        this(jsonMapper, githubToken, "https://api.github.com", "https://github.com");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public GitHubClient(
+            JsonMapper jsonMapper,
+            @Value("${github.token:}") String githubToken,
+            @Value("${upgradeguard.github.api-base-url:https://api.github.com}") String apiBaseUrl,
+            @Value("${upgradeguard.github.oauth-base-url:https://github.com}") String oauthBaseUrl
     ) {
         this.httpClient = HttpClient.newHttpClient();
         this.jsonMapper = jsonMapper;
         this.githubToken = githubToken;
+        this.apiBaseUrl = apiBaseUrl.endsWith("/") ? apiBaseUrl.substring(0, apiBaseUrl.length() - 1) : apiBaseUrl;
+        this.oauthBaseUrl = oauthBaseUrl.endsWith("/") ? oauthBaseUrl.substring(0, oauthBaseUrl.length() - 1) : oauthBaseUrl;
     }
 
-    // Common method for creating authenticated GitHub requests
+    // Common method for creating GitHub requests (omits Authorization header when token is blank)
     private HttpRequest.Builder createRequest(
             String url,
             String acceptHeader
     ) {
-        return HttpRequest.newBuilder()
+        return createRequest(url, acceptHeader, githubToken);
+    }
+
+    private HttpRequest.Builder createRequest(
+            String url,
+            String acceptHeader,
+            String token
+    ) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .timeout(Duration.ofSeconds(20))
-                .header("Authorization", "Bearer " + githubToken)
                 .header("Accept", acceptHeader)
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .GET();
+        if (token != null && !token.isBlank()) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        return builder;
     }
 
     public GitHubRepositoryResponse getRepository(
             String owner,
             String repository
     ) throws IOException, InterruptedException {
+        return getRepositoryWithToken(owner, repository, githubToken);
+    }
 
-        String url = "https://api.github.com/repos/"
+    public GitHubRepositoryResponse getRepositoryWithToken(
+            String owner,
+            String repository,
+            String token
+    ) throws IOException, InterruptedException {
+
+        String url = apiBaseUrl + "/repos/"
                 + owner + "/" + repository;
 
         HttpRequest request = createRequest(
                 url,
-                "application/vnd.github+json"
+                "application/vnd.github+json",
+                token
         ).build();
 
         HttpResponse<String> response = httpClient.send(
@@ -101,6 +135,89 @@ public class GitHubClient {
                 response.body(),
                 GitHubRepositoryResponse.class
         );
+    }
+
+    public OAuthTokenPayload exchangeOAuthCode(
+            String clientId,
+            String clientSecret,
+            String code
+    ) throws IOException, InterruptedException {
+        String body = jsonMapper.writeValueAsString(Map.of(
+                "client_id", clientId,
+                "client_secret", clientSecret,
+                "code", code
+        ));
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(oauthBaseUrl + "/login/oauth/access_token"))
+                .timeout(Duration.ofSeconds(20))
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        checkGitHubResponse(response, "GitHub OAuth code exchange");
+        return jsonMapper.readValue(response.body(), OAuthTokenPayload.class);
+    }
+
+    public UserInstallationsPayload getUserInstallations(
+            String userAccessToken
+    ) throws IOException, InterruptedException {
+        HttpRequest request = createRequest(
+                apiBaseUrl + "/user/installations",
+                "application/vnd.github+json",
+                userAccessToken
+        ).build();
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        checkGitHubResponse(response, "user installations lookup");
+        return jsonMapper.readValue(response.body(), UserInstallationsPayload.class);
+    }
+
+    public InstallationTokenPayload createScopedInstallationToken(
+            String appJwt,
+            long installationId,
+            String repositoryName
+    ) throws IOException, InterruptedException {
+        String body = jsonMapper.writeValueAsString(Map.of(
+                "repositories", List.of(repositoryName),
+                "permissions", Map.of("contents", "read", "metadata", "read")
+        ));
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(apiBaseUrl + "/app/installations/" + installationId + "/access_tokens"))
+                .timeout(Duration.ofSeconds(20))
+                .header("Authorization", "Bearer " + appJwt)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        checkGitHubResponse(response, "installation access token creation");
+        return jsonMapper.readValue(response.body(), InstallationTokenPayload.class);
+    }
+
+    public record OAuthTokenPayload(
+            String access_token,
+            String refresh_token,
+            Long expires_in
+    ) {
+    }
+
+    public record UserInstallationsPayload(
+            List<InstallationItem> installations
+    ) {
+        public record InstallationItem(
+                long id,
+                AccountItem account
+        ) {
+            public record AccountItem(String login, String type) {
+            }
+        }
+    }
+
+    public record InstallationTokenPayload(
+            String token,
+            String expires_at
+    ) {
     }
 
     public List<GitHubFileResponse> getRepositoryContents(

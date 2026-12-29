@@ -1,0 +1,34 @@
+name: Engineering Task / Feature
+description: Track a scoped MVP task from the 8-week execution plan
+title: "[UG-XXX] "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: ug_id
+    attributes:
+      label: Task ID & Target Week
+      placeholder: "e.g., UG-007 | W2 | P0"
+    validations:
+      required: true
+  - type: dropdown
+    id: owner
+    attributes:
+      label: Primary Accountable Owner
+      options:
+        - M1 (Backend & Analysis)
+        - M2 (Frontend & UX)
+        - M3 (Infrastructure, Security & QA)
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Technical Requirements & Deliverables
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria & Testing Requirements
+    validations:
+      required: true

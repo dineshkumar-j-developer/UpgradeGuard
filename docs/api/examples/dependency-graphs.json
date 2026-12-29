@@ -1,0 +1,51 @@
+{
+  "response_200": {
+    "data": {
+      "analysisId": "550e8400-e29b-41d4-a716-446655440060",
+      "contextKey": "windows-jdk21",
+      "nodes": [
+        {
+          "id": "550e8400-e29b-41d4-a716-446655440061",
+          "groupId": "org.springframework.samples",
+          "artifactId": "spring-petclinic",
+          "version": "4.2.0-SNAPSHOT",
+          "type": "jar",
+          "scope": "compile",
+          "direct": false,
+          "root": true,
+          "resolutionStatus": "RESOLVED"
+        },
+        {
+          "id": "550e8400-e29b-41d4-a716-446655440062",
+          "groupId": "org.springframework.boot",
+          "artifactId": "spring-boot-starter-actuator",
+          "version": "4.2.0",
+          "type": "jar",
+          "scope": "compile",
+          "direct": true,
+          "root": false,
+          "resolutionStatus": "RESOLVED"
+        }
+      ],
+      "edges": [
+        {
+          "fromNodeId": "550e8400-e29b-41d4-a716-446655440061",
+          "toNodeId": "550e8400-e29b-41d4-a716-446655440062",
+          "scope": "compile",
+          "optional": false,
+          "declarationPath": "pom.xml"
+        }
+      ],
+      "unresolvedArtifacts": []
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440060",
+      "pagination": {
+        "page": 0,
+        "size": 50,
+        "totalElements": 2,
+        "totalPages": 1
+      }
+    }
+  }
+}

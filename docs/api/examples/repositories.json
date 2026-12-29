@@ -1,0 +1,34 @@
+{
+  "connect_request": {
+    "repositoryUrl": "https://github.com/spring-projects/spring-petclinic",
+    "grantId": "550e8400-e29b-41d4-a716-446655440011"
+  },
+  "connect_response_201": {
+    "data": {
+      "id": "550e8400-e29b-41d4-a716-446655440030",
+      "projectId": "550e8400-e29b-41d4-a716-446655440020",
+      "provider": "GITHUB",
+      "providerRepositoryId": "1163765",
+      "ownerLogin": "spring-projects",
+      "repositoryName": "spring-petclinic",
+      "defaultBranch": "main",
+      "connectionStatus": "ACTIVE",
+      "connectedAt": "2026-12-28T10:06:00Z"
+    },
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440031"
+    }
+  },
+  "refs_response_200": {
+    "data": [
+      {
+        "name": "main",
+        "type": "BRANCH",
+        "commitSha": "3be767b4d6ebde5e331302c546d31a3e6884737c"
+      }
+    ],
+    "meta": {
+      "requestId": "660e8400-e29b-41d4-a716-446655440032"
+    }
+  }
+}
