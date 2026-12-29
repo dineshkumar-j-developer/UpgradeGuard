@@ -8,8 +8,10 @@ import org.springframework.http.HttpHeaders;
 import com.upgradeguard.analysis.exception.AnalysisNotFoundException;
 import com.upgradeguard.analysis.exception.AnalysisPersistenceException;
 import com.upgradeguard.dependency.service.DependencyContextGraphApiService;
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -47,7 +49,7 @@ public class GlobalExceptionHandler {
                 .body(ErrorEnvelope.of("NOT_FOUND", sanitize(ex.getMessage()), List.of()));
     }
 
-    @ExceptionHandler({BadRequestException.class, IllegalArgumentException.class})
+    @ExceptionHandler(BadRequestException.class)
     public ResponseEntity<ErrorEnvelope> handleBadRequest(RuntimeException ex) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorEnvelope.of("BAD_REQUEST", sanitize(ex.getMessage()), List.of()));
@@ -79,12 +81,38 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<ErrorEnvelope> handleValidationErrors(MethodArgumentNotValidException ex) {
-        List<ErrorDetail> details = ex.getBindingResult().getFieldErrors().stream()
-                .map(error -> new ErrorDetail(error.getField(), error.getDefaultMessage()))
-                .toList();
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(ErrorEnvelope.of("VALIDATION_ERROR", "One or more validation errors occurred.", details));
+    public ResponseEntity<?> handleValidationErrors(
+            MethodArgumentNotValidException ex,
+            HttpServletRequest request
+    ) {
+        if (isV1Api(request)) {
+            List<ErrorDetail> details = ex.getBindingResult().getFieldErrors().stream()
+                    .map(error -> new ErrorDetail(error.getField(), error.getDefaultMessage()))
+                    .toList();
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(ErrorEnvelope.of("VALIDATION_ERROR", "One or more validation errors occurred.", details));
+        }
+
+        Map<String, String> errors = new HashMap<>();
+        ex.getBindingResult().getFieldErrors()
+                .forEach(error -> errors.put(error.getField(), error.getDefaultMessage()));
+
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST,
+                "One or more validation errors occurred."
+        );
+        problem.setTitle("Validation Failed");
+        problem.setProperty("errors", errors);
+        return ResponseEntity.badRequest().body(problem);
+    }
+
+    private boolean isV1Api(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        String contextPath = request.getContextPath();
+        String path = (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath))
+                ? uri.substring(contextPath.length())
+                : uri;
+        return "/api/v1".equals(path) || path.startsWith("/api/v1/");
     }
 
     @ExceptionHandler(Exception.class)
