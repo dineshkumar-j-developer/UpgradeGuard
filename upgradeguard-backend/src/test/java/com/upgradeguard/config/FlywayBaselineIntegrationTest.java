@@ -25,6 +25,6 @@ class FlywayBaselineIntegrationTest {
                 "SELECT version FROM flyway_schema_history WHERE success = true ORDER BY installed_rank ASC",
                 String.class
         );
-        assertEquals(List.of("1", "2", "3", "4", "5"), versions);
+        assertEquals(List.of("1", "2", "3", "4", "5", "6"), versions);
     }
 }
