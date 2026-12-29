@@ -86,7 +86,7 @@ jobs:
       - name: Grant execute permission for mvnw
         run: chmod +x mvnw
       - name: Run PostgreSQL integration tests (Flyway, JPA, Auth, IDOR, Job Concurrency)
-        run: ./mvnw test -B -Dgroups=integration -DexcludedGroups=network,docker -Dspring.profiles.active=test
+        run: ./mvnw test -B -Dgroups=integration -Dsurefire.excludedGroups=network,docker -Dspring.profiles.active=test
       - name: Verify integration tests actually executed
         run: |
           python3 - <<'PY'
