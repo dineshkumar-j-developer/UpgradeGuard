@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { api, ApiClientError } from '../api/client';
 import type {
   DiscoveryDto,
@@ -253,10 +254,16 @@ export function ProjectsPage() {
             ) : (
               <ul>
                 {snapshots.map((s) => (
-                  <li key={s.id}>
+                  <li key={s.id} style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', marginBottom: '0.25rem' }}>
                     <button type="button" onClick={() => void handleOpenSnapshot(s.id)}>
                       {s.status} — {s.moduleCount} module(s), {s.nodeCount} node(s) ({new Date(s.createdAt).toLocaleString()})
                     </button>
+                    <Link
+                      to={`/analyses/${s.id}/dependencies?repositoryId=${encodeURIComponent(selectedRepoId)}`}
+                      style={{ fontSize: '0.85rem', color: '#2563eb' }}
+                    >
+                      View Dependency Graph
+                    </Link>
                   </li>
                 ))}
               </ul>
@@ -266,7 +273,15 @@ export function ProjectsPage() {
           {activeSnapshot && (
             <div>
               <h3>Snapshot Detail ({activeSnapshot.status})</h3>
-              <p>Context: {activeSnapshot.contextKey} | Complete: {String(activeSnapshot.complete)}</p>
+              <p>
+                Context: {activeSnapshot.contextKey} | Complete: {String(activeSnapshot.complete)}{' '}
+                <Link
+                  to={`/analyses/${activeSnapshot.id}/dependencies?repositoryId=${encodeURIComponent(selectedRepoId)}`}
+                  style={{ marginLeft: '0.5rem', color: '#2563eb' }}
+                >
+                  Open Dependency Graph
+                </Link>
+              </p>
               {activeSnapshot.modules.map((m) => (
                 <div key={m.id} style={{ marginTop: '0.5rem' }}>
                   <strong>{m.sourceFile}</strong> — {m.moduleCoordinates ?? 'unknown'} ({m.nodes.length} nodes)
