@@ -76,18 +76,34 @@ public class ImpactFindingPersistenceService {
         }
         DependencySnapshotEntity snapshot = requireOwnedSnapshot(ownerUserId, snapshotId);
         ImpactSignature contextSignature = signatureGenerator.generateForContext(comparison);
+        String targetContextKey = nullSafe(comparison.contextId());
+
+        List<ImpactFindingEntity> existingAll = findingRepository
+                .findBySnapshotIdAndOwnerUserIdOrderByModuleSourceFileAscContextKeyAscDimensionAscFindingCodeAscSignatureHashAsc(
+                        snapshot.getId(),
+                        ownerUserId
+                );
+        Map<FindingIdentity, ImpactFindingEntity> existingByIdentity = new LinkedHashMap<>();
+        List<ImpactFindingEntity> existingForContext = new ArrayList<>();
+        for (ImpactFindingEntity existing : existingAll) {
+            if (Objects.equals(nullSafe(existing.getContextKey()), targetContextKey)) {
+                existingForContext.add(existing);
+                existingByIdentity.putIfAbsent(identityOf(existing), existing);
+            }
+        }
 
         Map<String, ModuleComparisonResponse> moduleCompByKey = new HashMap<>();
         for (ModuleComparisonResponse mod : comparison.moduleComparisons()) {
             moduleCompByKey.put(moduleKey(mod.sourceFile(), mod.module()), mod);
         }
 
-        List<ImpactFindingEntity> findings = new ArrayList<>();
-        Set<String> seenIdentities = new HashSet<>();
+        List<ImpactFindingEntity> toInsert = new ArrayList<>();
+        List<ImpactFindingEntity> retainedOrUpdated = new ArrayList<>();
+        Set<FindingIdentity> incomingIdentities = new HashSet<>();
+        Set<String> modulesWithSufficientEvidence = new HashSet<>();
 
         for (ModuleImpactSignature modSig : contextSignature.moduleSignatures()) {
             String sourceFile = nullSafe(modSig.sourceFile());
-            String contextKey = nullSafe(comparison.contextId());
             String completeness = normalizeCompleteness(modSig.confidence());
 
             ModuleComparisonResponse modComp = moduleCompByKey.get(moduleKey(modSig.sourceFile(), modSig.module()));
@@ -111,44 +127,115 @@ public class ImpactFindingPersistenceService {
                 diagnostics.add("Graph completeness is UNAVAILABLE; compatibility cannot be verified (confidence=UNKNOWN).");
             } else if ("PARTIAL".equals(completeness)) {
                 diagnostics.add("Graph completeness is PARTIAL; some dependencies could not be verified.");
+            } else {
+                modulesWithSufficientEvidence.add(sourceFile);
             }
 
             String summary = buildSummary(sourceFile, completeness, risk, confidence, modSig.changeCount());
-            String identity = sourceFile + "|" + contextKey + "|" + DIMENSION_GRAPH_CHANGE + "|" + findingCode + "|" + modSig.signatureHash();
-            if (!seenIdentities.add(identity)) {
+            String diagnosticsJson = toJson(diagnostics);
+            String signatureHash = nullSafe(modSig.signatureHash());
+
+            FindingIdentity identity = new FindingIdentity(
+                    sourceFile,
+                    targetContextKey,
+                    DIMENSION_GRAPH_CHANGE,
+                    findingCode,
+                    signatureHash
+            );
+            if (!incomingIdentities.add(identity)) {
                 continue;
             }
 
-            findings.add(new ImpactFindingEntity(
-                    snapshot.getId(),
-                    snapshot.getRepositoryId(),
-                    ownerUserId,
-                    sourceFile,
-                    contextKey,
-                    DIMENSION_GRAPH_CHANGE,
-                    findingCode,
-                    risk.name(),
-                    confidence.name(),
-                    completeness,
-                    modSig.algorithm(),
-                    modSig.signatureHash(),
-                    summary,
-                    toJson(diagnostics)
-            ));
+            ImpactFindingEntity existing = existingByIdentity.get(identity);
+            if (existing != null) {
+                existing.updateDetails(
+                        risk.name(),
+                        confidence.name(),
+                        completeness,
+                        modSig.algorithm(),
+                        summary,
+                        diagnosticsJson
+                );
+                retainedOrUpdated.add(existing);
+            } else {
+                toInsert.add(new ImpactFindingEntity(
+                        snapshot.getId(),
+                        snapshot.getRepositoryId(),
+                        ownerUserId,
+                        sourceFile,
+                        targetContextKey,
+                        DIMENSION_GRAPH_CHANGE,
+                        findingCode,
+                        risk.name(),
+                        confidence.name(),
+                        completeness,
+                        modSig.algorithm(),
+                        signatureHash,
+                        summary,
+                        diagnosticsJson
+                ));
+            }
         }
 
-        findings.sort(FINDING_ORDER);
-        findingRepository.deleteBySnapshotIdAndOwnerUserId(snapshot.getId(), ownerUserId);
-        findingRepository.flush();
+        // Preserve existing findings when comparison is empty, UNAVAILABLE, or PARTIAL.
+        // Only prune obsolete findings for modules where the new comparison has FULL evidence.
+        boolean comparisonHasFullEvidence = !contextSignature.moduleSignatures().isEmpty()
+                && "FULL".equals(normalizeCompleteness(contextSignature.confidence()));
 
-        List<ImpactFindingEntity> saved = findings.isEmpty()
+        List<ImpactFindingEntity> toDelete = new ArrayList<>();
+        List<ImpactFindingEntity> preservedExisting = new ArrayList<>();
+        for (ImpactFindingEntity existing : existingForContext) {
+            FindingIdentity existingIdentity = identityOf(existing);
+            if (incomingIdentities.contains(existingIdentity)) {
+                continue;
+            }
+            String modSource = nullSafe(existing.getModuleSourceFile());
+            if (comparisonHasFullEvidence && modulesWithSufficientEvidence.contains(modSource)) {
+                toDelete.add(existing);
+            } else {
+                preservedExisting.add(existing);
+            }
+        }
+
+        if (!toDelete.isEmpty()) {
+            findingRepository.deleteAll(toDelete);
+            findingRepository.flush();
+        }
+
+        List<ImpactFindingEntity> savedNew = toInsert.isEmpty()
                 ? List.of()
-                : findingRepository.saveAll(findings);
+                : findingRepository.saveAll(toInsert);
 
-        return saved.stream()
-                .sorted(FINDING_ORDER)
+        List<ImpactFindingEntity> result = new ArrayList<>(
+                retainedOrUpdated.size() + preservedExisting.size() + savedNew.size()
+        );
+        result.addAll(retainedOrUpdated);
+        result.addAll(preservedExisting);
+        result.addAll(savedNew);
+        result.sort(FINDING_ORDER);
+
+        return result.stream()
                 .map(ImpactFindingPersistenceService::toDto)
                 .toList();
+    }
+
+    private static FindingIdentity identityOf(ImpactFindingEntity entity) {
+        return new FindingIdentity(
+                nullSafe(entity.getModuleSourceFile()),
+                nullSafe(entity.getContextKey()),
+                nullSafe(entity.getDimension()),
+                nullSafe(entity.getFindingCode()),
+                nullSafe(entity.getSignatureHash())
+        );
+    }
+
+    private record FindingIdentity(
+            String moduleSourceFile,
+            String contextKey,
+            String dimension,
+            String findingCode,
+            String signatureHash
+    ) {
     }
 
     static ConfidenceLevel mapConfidence(String completeness, boolean hasNewlyUnresolved) {

@@ -25,6 +25,8 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -128,6 +130,104 @@ class ImpactFindingPersistenceServiceTest {
         assertThrows(ResourceNotFoundException.class, () -> service.getFindings(otherId, snapshot.getId()));
         assertThrows(ResourceNotFoundException.class,
                 () -> service.persistContextImpactFindings(otherId, snapshot.getId(), unavailable));
+    }
+
+    @Test
+    void shouldPreserveExistingFindingsWhenComparisonIsEmptyUnavailableOrPartial() {
+        UUID ownerId = UUID.randomUUID();
+        UUID repoId = UUID.randomUUID();
+        DependencySnapshotEntity snapshot = new DependencySnapshotEntity(
+                repoId, ownerId, null, "sha-3", "jdk21", "COMPLETED", true, "[]"
+        );
+        ImpactFindingEntity existing = new ImpactFindingEntity(
+                snapshot.getId(), repoId, ownerId, "pom.xml", "jdk21",
+                "GRAPH_CHANGE", "STRUCTURAL_CHANGE_DETECTED",
+                "MEDIUM", "HIGH", "FULL", "SHA-256", "a".repeat(64),
+                "Existing finding", "[]"
+        );
+        when(snapshotRepository.findByIdAndOwnerUserId(snapshot.getId(), ownerId))
+                .thenReturn(Optional.of(snapshot));
+        when(findingRepository
+                .findBySnapshotIdAndOwnerUserIdOrderByModuleSourceFileAscContextKeyAscDimensionAscFindingCodeAscSignatureHashAsc(
+                        snapshot.getId(), ownerId
+                ))
+                .thenReturn(List.of(existing));
+
+        ImpactFindingPersistenceService service = new ImpactFindingPersistenceService(
+                snapshotRepository, findingRepository, signatureGenerator, objectMapper
+        );
+
+        ContextComparisonResponse emptyComparison = new ContextComparisonResponse(
+                "jdk21", "21", null, Map.of(), Set.of(), Set.of(),
+                "COMPLETE", "COMPLETE", "FULL", false, List.of()
+        );
+        var afterEmpty = service.persistContextImpactFindings(ownerId, snapshot.getId(), emptyComparison);
+        assertEquals(1, afterEmpty.size());
+        assertEquals(existing.getId(), afterEmpty.get(0).id());
+
+        when(findingRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+        ContextComparisonResponse unavailable = contextComparison(
+                "UNAVAILABLE", List.of(), List.of(new DiagnosticResponse("pom.xml", "ERROR", "Transient failure"))
+        );
+        var afterUnavailable = service.persistContextImpactFindings(ownerId, snapshot.getId(), unavailable);
+        assertTrue(afterUnavailable.stream().anyMatch(f -> f.id().equals(existing.getId())));
+        assertTrue(afterUnavailable.stream().anyMatch(f -> "UNKNOWN".equals(f.confidenceLevel())));
+        verify(findingRepository, never()).deleteAll(anyList());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPreserveRowIdOnIdenticalPersistenceAndDeleteObsoleteOnlyOnFullEvidence() {
+        UUID ownerId = UUID.randomUUID();
+        UUID repoId = UUID.randomUUID();
+        DependencySnapshotEntity snapshot = new DependencySnapshotEntity(
+                repoId, ownerId, null, "sha-4", "jdk21", "COMPLETED", true, "[]"
+        );
+        DependencyChangeResponse c1 = new DependencyChangeResponse(
+                DependencyChangeType.VERSION_CHANGED, "com.example:alpha:jar",
+                "1.0.0", "1.1.0", "compile", "compile", 1, 1, false, false,
+                List.of(), List.of(), null, null, "version bump"
+        );
+        ContextComparisonResponse fullComparison = contextComparison("FULL", List.of(c1), List.of());
+
+        String expectedHash = signatureGenerator.generateForContext(fullComparison).moduleSignatures().get(0).signatureHash();
+        ImpactFindingEntity identicalExisting = new ImpactFindingEntity(
+                snapshot.getId(), repoId, ownerId, "pom.xml", "jdk21",
+                "GRAPH_CHANGE", "STRUCTURAL_CHANGE_DETECTED",
+                "MEDIUM", "HIGH", "FULL", "SHA-256", expectedHash,
+                "Old summary", "[]"
+        );
+        ImpactFindingEntity obsoleteExisting = new ImpactFindingEntity(
+                snapshot.getId(), repoId, ownerId, "pom.xml", "jdk21",
+                "GRAPH_CHANGE", "STRUCTURAL_CHANGE_DETECTED",
+                "MEDIUM", "HIGH", "FULL", "SHA-256", "b".repeat(64),
+                "Obsolete finding", "[]"
+        );
+
+        when(snapshotRepository.findByIdAndOwnerUserId(snapshot.getId(), ownerId))
+                .thenReturn(Optional.of(snapshot));
+        when(findingRepository
+                .findBySnapshotIdAndOwnerUserIdOrderByModuleSourceFileAscContextKeyAscDimensionAscFindingCodeAscSignatureHashAsc(
+                        snapshot.getId(), ownerId
+                ))
+                .thenReturn(List.of(identicalExisting, obsoleteExisting));
+
+        ImpactFindingPersistenceService service = new ImpactFindingPersistenceService(
+                snapshotRepository, findingRepository, signatureGenerator, objectMapper
+        );
+        var reconciled = service.persistContextImpactFindings(ownerId, snapshot.getId(), fullComparison);
+
+        assertEquals(1, reconciled.size());
+        assertEquals(identicalExisting.getId(), reconciled.get(0).id());
+        assertEquals(expectedHash, reconciled.get(0).signatureHash());
+
+        var deletedCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(findingRepository).deleteAll(deletedCaptor.capture());
+        verify(findingRepository).flush();
+        verify(findingRepository, never()).saveAll(anyList());
+        List<ImpactFindingEntity> deleted = deletedCaptor.getValue();
+        assertEquals(1, deleted.size());
+        assertEquals(obsoleteExisting.getId(), deleted.get(0).getId());
     }
 
     private static ContextComparisonResponse contextComparison(

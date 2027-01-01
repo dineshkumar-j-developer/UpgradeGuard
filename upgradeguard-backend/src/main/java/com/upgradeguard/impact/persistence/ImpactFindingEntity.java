@@ -124,6 +124,27 @@ public class ImpactFindingEntity {
         }
     }
 
+    public void updateDetails(
+            String riskCategory,
+            String confidenceLevel,
+            String graphCompleteness,
+            String signatureAlgorithm,
+            String summary,
+            String diagnosticsJson
+    ) {
+        if ("UNKNOWN".equals(confidenceLevel) && "LOW".equals(riskCategory)) {
+            throw new IllegalArgumentException("UNKNOWN confidence must never be persisted as LOW risk.");
+        }
+        this.riskCategory = riskCategory;
+        this.confidenceLevel = confidenceLevel;
+        this.graphCompleteness = graphCompleteness;
+        this.signatureAlgorithm = signatureAlgorithm == null || signatureAlgorithm.isBlank()
+                ? "SHA-256"
+                : signatureAlgorithm;
+        this.summary = summary;
+        this.diagnosticsJson = diagnosticsJson == null || diagnosticsJson.isBlank() ? "[]" : diagnosticsJson;
+    }
+
     public UUID getId() {
         return id;
     }

@@ -98,6 +98,7 @@ class ImpactFindingPersistenceIntegrationTest {
 
         assertEquals(1, firstRun.size());
         assertEquals(1, secondRun.size());
+        assertEquals(firstRun.get(0).id(), secondRun.get(0).id());
         assertEquals("UNKNOWN", secondRun.get(0).confidenceLevel());
         assertEquals("INSUFFICIENT_EVIDENCE", secondRun.get(0).riskCategory());
         assertEquals(firstRun.get(0).signatureHash(), secondRun.get(0).signatureHash());
