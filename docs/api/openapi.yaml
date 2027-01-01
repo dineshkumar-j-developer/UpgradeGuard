@@ -401,8 +401,10 @@ components:
       type: object
       required: [groupId, artifactId, currentVersion, candidateVersion, updateType, metadataSource, rationale]
       properties:
+        moduleSourceFile: { type: string }
         groupId: { type: string }
         artifactId: { type: string }
+        classifier: { type: string }
         currentVersion: { type: string }
         candidateVersion: { type: string }
         updateType: { type: string, enum: [PATCH, MINOR, MAJOR] }
@@ -1145,10 +1147,29 @@ paths:
     get:
       operationId: getAnalysisUpgradeCandidates
       tags: [Analyses]
-      summary: Get discovered upgrade candidates and metadata sources
+      summary: Get persisted upgrade candidates and metadata sources
       responses:
         '200':
           description: Upgrade candidates
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UpgradeCandidatesEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /analyses/{analysisId}/upgrade-candidates/discover:
+    parameters:
+      - name: analysisId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: discoverAnalysisUpgradeCandidates
+      tags: [Analyses]
+      summary: Discover newer stable versions from Maven metadata and persist upgrade candidates
+      responses:
+        '200':
+          description: Discovered and persisted upgrade candidates
           content:
             application/json:
               schema: { $ref: '#/components/schemas/UpgradeCandidatesEnvelope' }
