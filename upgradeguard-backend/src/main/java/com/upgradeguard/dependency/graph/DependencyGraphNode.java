@@ -15,6 +15,9 @@ public record DependencyGraphNode(
         String managedByVersion
 ) {
     public DependencyGraphNode {
+        id = (id == null || id.isBlank())
+                ? (coordinate != null && hasRequiredCoordinates(coordinate) ? coordinate.coordinates() : id)
+                : id;
         scope = (scope == null || scope.isBlank()) ? "compile" : scope;
         paths = paths == null
                 ? List.of()
@@ -26,6 +29,11 @@ public record DependencyGraphNode(
                         .toList();
     }
 
+    private static boolean hasRequiredCoordinates(ArtifactCoordinate coord) {
+        return coord.groupId() != null && !coord.groupId().isBlank()
+                && coord.artifactId() != null && !coord.artifactId().isBlank();
+    }
+
     public boolean isDirect() {
         return depth == 1;
     }
@@ -35,8 +43,6 @@ public record DependencyGraphNode(
     }
 
     public String stableId() {
-        return (id != null && !id.isBlank())
-                ? id
-                : (coordinate != null ? coordinate.coordinates() : "");
+        return id == null ? "" : id;
     }
 }
