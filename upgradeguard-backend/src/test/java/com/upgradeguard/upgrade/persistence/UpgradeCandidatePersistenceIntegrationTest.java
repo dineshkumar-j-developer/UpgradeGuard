@@ -19,11 +19,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.when;
 
 @Tag("integration")
 @SpringBootTest
@@ -43,7 +45,10 @@ class UpgradeCandidatePersistenceIntegrationTest {
     private DependencySnapshotRepository snapshotRepository;
 
     @Autowired
-    private UpgradeCandidateRepository candidateRepository;
+    private UpgradeCandidateDiscoveryService discoveryService;
+
+    @MockitoBean
+    private MavenMetadataVersionSource metadataVersionSource;
 
     @Test
     void shouldPersistCandidatesIdempotentlyAndEnforceOwnership() {
@@ -78,24 +83,20 @@ class UpgradeCandidatePersistenceIntegrationTest {
         snapshot.addModule(module);
         snapshotRepository.saveAndFlush(snapshot);
 
-        MavenMetadataVersionSource fakeMetadata = (groupId, artifactId) ->
-                MetadataLookupResult.found(List.of("1.0.0", "1.1.0", "1.2.0"), "fixture://maven-metadata.xml");
+        when(metadataVersionSource.lookupVersions("com.example", "demo"))
+                .thenReturn(MetadataLookupResult.found(List.of("1.0.0", "1.1.0", "1.2.0"), "fixture://maven-metadata.xml"));
 
-        UpgradeCandidateDiscoveryService service = new UpgradeCandidateDiscoveryService(
-                snapshotRepository, candidateRepository, fakeMetadata
-        );
-
-        var firstRun = service.discoverAndPersist(userAId, snapshot.getId());
-        var secondRun = service.discoverAndPersist(userAId, snapshot.getId());
+        var firstRun = discoveryService.discoverAndPersist(userAId, snapshot.getId());
+        var secondRun = discoveryService.discoverAndPersist(userAId, snapshot.getId());
         assertEquals(1, firstRun.candidates().size());
         assertEquals(1, secondRun.candidates().size());
         assertEquals("1.2.0", secondRun.candidates().get(0).candidateVersion());
 
-        var loaded = service.getCandidates(userAId, snapshot.getId());
+        var loaded = discoveryService.getCandidates(userAId, snapshot.getId());
         assertEquals(1, loaded.candidates().size());
         assertEquals("MINOR", loaded.candidates().get(0).updateType());
 
-        assertThrows(ResourceNotFoundException.class, () -> service.getCandidates(userBId, snapshot.getId()));
-        assertThrows(ResourceNotFoundException.class, () -> service.discoverAndPersist(userBId, snapshot.getId()));
+        assertThrows(ResourceNotFoundException.class, () -> discoveryService.getCandidates(userBId, snapshot.getId()));
+        assertThrows(ResourceNotFoundException.class, () -> discoveryService.discoverAndPersist(userBId, snapshot.getId()));
     }
 }

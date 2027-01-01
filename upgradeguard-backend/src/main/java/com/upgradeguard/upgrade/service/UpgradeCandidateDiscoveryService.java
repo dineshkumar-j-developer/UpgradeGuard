@@ -66,8 +66,27 @@ public class UpgradeCandidateDiscoveryService {
     public UpgradeCandidatesResponseDto discoverAndPersist(UUID ownerUserId, UUID snapshotId) {
         DependencySnapshotEntity snapshot = requireOwnedSnapshot(ownerUserId, snapshotId);
 
+        List<UpgradeCandidateEntity> existingCandidates = candidateRepository
+                .findBySnapshotIdAndOwnerUserIdOrderByModuleSourceFileAscGroupIdAscArtifactIdAscClassifierAscCandidateVersionAsc(
+                        snapshot.getId(),
+                        ownerUserId
+                );
+        Map<DependencyIdentity, List<UpgradeCandidateEntity>> existingByDependency = new HashMap<>();
+        for (UpgradeCandidateEntity existing : existingCandidates) {
+            DependencyIdentity depKey = new DependencyIdentity(
+                    existing.getModuleSourceFile(),
+                    existing.getGroupId(),
+                    existing.getArtifactId(),
+                    existing.getClassifier() == null ? "" : existing.getClassifier(),
+                    existing.getCurrentVersion()
+            );
+            existingByDependency.computeIfAbsent(depKey, k -> new ArrayList<>()).add(existing);
+        }
+
         Map<CoordinateKey, MetadataLookupResult> metadataCache = new HashMap<>();
         Set<CandidateIdentity> seenIdentities = new HashSet<>();
+        List<UpgradeCandidateEntity> retainedExisting = new ArrayList<>();
+        Set<UUID> retainedIds = new HashSet<>();
         List<UpgradeCandidateEntity> entitiesToSave = new ArrayList<>();
         Set<String> diagnostics = new TreeSet<>();
 
@@ -101,6 +120,14 @@ public class UpgradeCandidateDiscoveryService {
                     continue;
                 }
 
+                DependencyIdentity depKey = new DependencyIdentity(
+                        moduleSourceFile,
+                        groupId,
+                        artifactId,
+                        classifier,
+                        currentVersion
+                );
+
                 CoordinateKey coordKey = new CoordinateKey(groupId, artifactId);
                 MetadataLookupResult lookup = metadataCache.computeIfAbsent(
                         coordKey,
@@ -109,6 +136,12 @@ public class UpgradeCandidateDiscoveryService {
 
                 if (lookup.hasError()) {
                     diagnostics.add(lookup.diagnostic());
+                    List<UpgradeCandidateEntity> previous = existingByDependency.getOrDefault(depKey, List.of());
+                    for (UpgradeCandidateEntity prev : previous) {
+                        if (prev.getId() != null && retainedIds.add(prev.getId())) {
+                            retainedExisting.add(prev);
+                        }
+                    }
                     continue;
                 }
 
@@ -158,15 +191,26 @@ public class UpgradeCandidateDiscoveryService {
             }
         }
 
-        candidateRepository.deleteBySnapshotIdAndOwnerUserId(snapshot.getId(), ownerUserId);
+        List<UpgradeCandidateEntity> toDelete = existingCandidates.stream()
+                .filter(e -> e.getId() == null || !retainedIds.contains(e.getId()))
+                .toList();
+        if (!toDelete.isEmpty()) {
+            candidateRepository.deleteAll(toDelete);
+            candidateRepository.flush();
+        }
+
         List<UpgradeCandidateEntity> saved = entitiesToSave.isEmpty()
                 ? List.of()
                 : candidateRepository.saveAll(entitiesToSave);
 
-        List<UpgradeCandidateDto> dtos = saved.stream()
-                .map(UpgradeCandidateDiscoveryService::toDto)
-                .sorted(CANDIDATE_ORDER)
-                .toList();
+        List<UpgradeCandidateDto> dtos = new ArrayList<>(retainedExisting.size() + saved.size());
+        for (UpgradeCandidateEntity retained : retainedExisting) {
+            dtos.add(toDto(retained));
+        }
+        for (UpgradeCandidateEntity entity : saved) {
+            dtos.add(toDto(entity));
+        }
+        dtos.sort(CANDIDATE_ORDER);
 
         return new UpgradeCandidatesResponseDto(snapshot.getId(), dtos, List.copyOf(diagnostics));
     }
@@ -191,6 +235,15 @@ public class UpgradeCandidateDiscoveryService {
     }
 
     private record CoordinateKey(String groupId, String artifactId) {
+    }
+
+    private record DependencyIdentity(
+            String moduleSourceFile,
+            String groupId,
+            String artifactId,
+            String classifier,
+            String currentVersion
+    ) {
     }
 
     private record CandidateIdentity(
