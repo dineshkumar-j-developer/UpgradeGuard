@@ -131,7 +131,7 @@ class UpgradeRiskAssessorTest {
                 null
         );
         assertEquals(RiskCategory.INSUFFICIENT_EVIDENCE, unavail.riskCategory());
-        assertEquals(ConfidenceLevel.LOW, unavail.confidence());
+        assertEquals(ConfidenceLevel.UNKNOWN, unavail.confidence());
     }
 
     @Test

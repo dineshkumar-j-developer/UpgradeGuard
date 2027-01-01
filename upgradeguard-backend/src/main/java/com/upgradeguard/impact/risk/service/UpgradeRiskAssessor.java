@@ -292,7 +292,8 @@ public class UpgradeRiskAssessor {
         ConfidenceLevel confidence = switch (compConf) {
             case "FULL" -> ConfidenceLevel.HIGH;
             case "PARTIAL" -> ConfidenceLevel.MEDIUM;
-            default -> ConfidenceLevel.LOW;
+            case "UNAVAILABLE" -> ConfidenceLevel.UNKNOWN;
+            default -> ConfidenceLevel.UNKNOWN;
         };
 
         return new ModuleRiskAssessment(
@@ -522,7 +523,7 @@ public class UpgradeRiskAssessor {
             return ConfidenceLevel.HIGH;
         }
         if ("UNAVAILABLE".equals(comparisonConfidence)) {
-            return ConfidenceLevel.LOW;
+            return ConfidenceLevel.UNKNOWN;
         }
         if ("PARTIAL".equals(comparisonConfidence) || validationConclusivePass) {
             return ConfidenceLevel.MEDIUM;
@@ -542,6 +543,7 @@ public class UpgradeRiskAssessor {
 
     private static int confidenceRank(ConfidenceLevel level) {
         return switch (level) {
+            case UNKNOWN -> -1;
             case LOW -> 0;
             case MEDIUM -> 1;
             case HIGH -> 2;
