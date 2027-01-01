@@ -21,12 +21,14 @@ public class DependencyGraphV1Service {
     private static final Comparator<GraphNodeDto> NODE_ORDER =
             Comparator.comparingInt(GraphNodeDto::depth)
                     .thenComparing(GraphNodeDto::nodeKey, Comparator.nullsFirst(String::compareTo))
-                    .thenComparing(GraphNodeDto::scope, Comparator.nullsFirst(String::compareTo));
+                    .thenComparing(GraphNodeDto::scope, Comparator.nullsFirst(String::compareTo))
+                    .thenComparing(GraphNodeDto::moduleSourceFile, Comparator.nullsFirst(String::compareTo));
 
     private static final Comparator<GraphEdgeDto> EDGE_ORDER =
             Comparator.comparing(GraphEdgeDto::fromNodeKey, Comparator.nullsFirst(String::compareTo))
                     .thenComparing(GraphEdgeDto::toNodeKey, Comparator.nullsFirst(String::compareTo))
-                    .thenComparing(GraphEdgeDto::scope, Comparator.nullsFirst(String::compareTo));
+                    .thenComparing(GraphEdgeDto::scope, Comparator.nullsFirst(String::compareTo))
+                    .thenComparing(GraphEdgeDto::moduleSourceFile, Comparator.nullsFirst(String::compareTo));
 
     private final DependencySnapshotRepository snapshotRepository;
 
@@ -102,12 +104,12 @@ public class DependencyGraphV1Service {
 
         PaginationMeta pagination = buildPagination(page, size, allNodes.size());
         List<GraphNodeDto> pagedNodes = slice(allNodes, page, size);
-        Set<String> pagedKeys = new HashSet<>();
+        Set<ModuleNodeKey> pagedKeys = new HashSet<>();
         for (GraphNodeDto node : pagedNodes) {
-            pagedKeys.add(node.nodeKey());
+            pagedKeys.add(new ModuleNodeKey(node.moduleSourceFile(), node.nodeKey()));
         }
         List<GraphEdgeDto> pagedEdges = allEdges.stream()
-                .filter(e -> pagedKeys.contains(e.toNodeKey()))
+                .filter(e -> pagedKeys.contains(new ModuleNodeKey(e.moduleSourceFile(), e.toNodeKey())))
                 .toList();
 
         return new PagedResult<>(
@@ -136,10 +138,10 @@ public class DependencyGraphV1Service {
         DependencySnapshotEntity baseline = requireOwnedSnapshot(ownerUserId, baselineSnapshotId);
         DependencySnapshotEntity candidate = requireOwnedSnapshot(ownerUserId, candidateSnapshotId);
 
-        Map<String, String> baselineVersions = indexCoordinateVersions(baseline);
-        Map<String, String> candidateVersions = indexCoordinateVersions(candidate);
+        Map<ModuleCoordinateKey, String> baselineVersions = indexCoordinateVersions(baseline);
+        Map<ModuleCoordinateKey, String> candidateVersions = indexCoordinateVersions(candidate);
 
-        Set<String> allKeys = new TreeSet<>();
+        Set<ModuleCoordinateKey> allKeys = new TreeSet<>();
         allKeys.addAll(baselineVersions.keySet());
         allKeys.addAll(candidateVersions.keySet());
 
@@ -149,10 +151,9 @@ public class DependencyGraphV1Service {
         int unchangedCount = 0;
         List<DependencyChangeDto> changes = new ArrayList<>();
 
-        for (String key : allKeys) {
-            String[] parts = key.split(":", -1);
-            String groupId = parts[0];
-            String artifactId = parts[1];
+        for (ModuleCoordinateKey key : allKeys) {
+            String groupId = key.groupId();
+            String artifactId = key.artifactId();
             String fromVersion = baselineVersions.get(key);
             String toVersion = candidateVersions.get(key);
 
@@ -189,18 +190,46 @@ public class DependencyGraphV1Service {
                 .orElseThrow(() -> new ResourceNotFoundException("Dependency snapshot not found: " + snapshotId));
     }
 
-    private Map<String, String> indexCoordinateVersions(DependencySnapshotEntity snapshot) {
-        Map<String, String> versions = new TreeMap<>();
-        for (DependencySnapshotModuleEntity module : snapshot.getModules()) {
+    private Map<ModuleCoordinateKey, String> indexCoordinateVersions(DependencySnapshotEntity snapshot) {
+        Map<ModuleCoordinateKey, String> versions = new TreeMap<>();
+        List<DependencySnapshotModuleEntity> modules = snapshot.getModules().stream()
+                .sorted(MODULE_ORDER)
+                .toList();
+        for (DependencySnapshotModuleEntity module : modules) {
+            String moduleSourceFile = module.getSourceFile() == null ? "" : module.getSourceFile();
             for (DependencySnapshotNodeEntity node : module.getNodes()) {
                 String classifier = node.getClassifier() == null ? "" : node.getClassifier();
-                String key = classifier.isEmpty()
-                        ? node.getGroupId() + ":" + node.getArtifactId()
-                        : node.getGroupId() + ":" + node.getArtifactId() + ":" + classifier;
+                ModuleCoordinateKey key = new ModuleCoordinateKey(
+                        moduleSourceFile,
+                        node.getGroupId(),
+                        node.getArtifactId(),
+                        classifier
+                );
                 versions.putIfAbsent(key, node.getVersion() == null ? "" : node.getVersion());
             }
         }
         return versions;
+    }
+
+    private record ModuleNodeKey(String moduleSourceFile, String nodeKey) {
+    }
+
+    private record ModuleCoordinateKey(
+            String moduleSourceFile,
+            String groupId,
+            String artifactId,
+            String classifier
+    ) implements Comparable<ModuleCoordinateKey> {
+        private static final Comparator<ModuleCoordinateKey> ORDER =
+                Comparator.comparing(ModuleCoordinateKey::moduleSourceFile, Comparator.nullsFirst(String::compareTo))
+                        .thenComparing(ModuleCoordinateKey::groupId, Comparator.nullsFirst(String::compareTo))
+                        .thenComparing(ModuleCoordinateKey::artifactId, Comparator.nullsFirst(String::compareTo))
+                        .thenComparing(ModuleCoordinateKey::classifier, Comparator.nullsFirst(String::compareTo));
+
+        @Override
+        public int compareTo(ModuleCoordinateKey other) {
+            return ORDER.compare(this, other);
+        }
     }
 
     private void validatePagination(int page, int size) {
