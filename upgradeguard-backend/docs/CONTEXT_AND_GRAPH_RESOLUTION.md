@@ -43,3 +43,14 @@
 - `PARENT_POM`: Defined in an ancestor POM in `ModelBuildingResult.getModelIds()`.
 - `IMPORTED_BOM`: Defined in a directly imported BOM (including BOMs declared in active profiles or with interpolated property versions).
 - `UNKNOWN`: Provenance could not be reliably established (e.g., transitive BOM-of-BOM or missing `InputLocation`). Provenance is never fabricated.
+
+## UG-019 — Deterministic Dependency Graph Model & Validation
+
+- **Stable Node Identifiers:** Each `DependencyGraphNode` uses its normalized Maven coordinate (`ArtifactCoordinate.coordinates()` — `groupId:artifactId:extension[:classifier]:version`) as its stable ID, with `stableId()` falling back to the coordinate string if `id` is blank.
+- **Direct vs. Transitive Semantics:** `DependencyGraphNode.isDirect()` (`depth == 1`) and `isTransitive()` (`depth > 1`) explicitly distinguish direct from transitive dependencies. Blank scopes normalize to `"compile"`.
+- **Canonical Deterministic Ordering:**
+  - `DependencyGraphNode.paths` are deduplicated and lexicographically sorted.
+  - `DependencyGraphEdge.exclusions` are filtered, deduplicated, and sorted.
+  - `ModuleDependencyGraph` canonically sorts `nodes` (by depth, stableId, scope), `edges` (by from, to, scope), `versionConflicts`, `unresolvedArtifacts`, and `diagnostics`.
+  - `ContextDependencyGraph` canonically sorts `moduleGraphs` (by `sourceFile`, `moduleCoordinates`) and `diagnostics`.
+- **Structural Validation (`DependencyGraphValidator`):** Validates non-blank node IDs, present coordinates, non-negative depths, no duplicate node IDs, no missing edge references (permitting `moduleCoordinates` as the implicit root source), no self-loop edges, no duplicate edges, and no duplicate module graphs within a `ContextDependencyGraph`.
