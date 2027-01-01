@@ -12,6 +12,17 @@ public record DependencyGraphEdge(
         boolean mediated
 ) {
     public DependencyGraphEdge {
-        exclusions = exclusions == null ? List.of() : List.copyOf(exclusions);
+        scope = (scope == null || scope.isBlank()) ? "compile" : scope;
+        exclusions = exclusions == null
+                ? List.of()
+                : exclusions.stream()
+                        .filter(e -> e != null && !e.isBlank())
+                        .distinct()
+                        .sorted()
+                        .toList();
+    }
+
+    public String canonicalKey() {
+        return from + "->" + to + "[" + scope + "]";
     }
 }
