@@ -132,4 +132,47 @@ class DockerMavenValidationRunnerTest {
         assertFalse(evidence.logs().contains("mySecret"));
         assertTrue(evidence.logs().contains("***:***"));
     }
+
+    @Test
+    void shouldRejectPathTraversalAndInvokeContainerLifecycleCallbacks() {
+        List<BuildFileContent> traversalFiles = List.of(
+                new BuildFileContent("pom.xml", "../escape/pom.xml", BuildTool.MAVEN, DependencyFileRole.ROOT_BUILD, "<project/>")
+        );
+        AtomicBoolean started = new AtomicBoolean(false);
+        AtomicBoolean finished = new AtomicBoolean(false);
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+
+        ContainerCommandExecutor executor = new ContainerCommandExecutor() {
+            @Override public boolean isDockerAvailable() { return true; }
+            @Override public ExecutionOutcome execute(String containerName, List<String> command, long timeoutSeconds) {
+                return new ExecutionOutcome(0, "BUILD SUCCESS", 10, false, false, false, null);
+            }
+            @Override public boolean forceRemoveContainer(String containerName) {
+                cancelled.set(true);
+                return true;
+            }
+        };
+
+        DockerMavenValidationRunner runner = new DockerMavenValidationRunner(
+                executor, new DockerValidationCommandBuilder(), new ValidationResultClassifier()
+        );
+
+        ValidationEvidence rejected = runner.runValidation(
+                SnapshotKind.ORIGINAL, sampleCtx, traversalFiles, null,
+                List.of(ValidationStage.COMPILE), ValidationResourceLimits.defaults(true)
+        );
+        assertEquals(ValidationResultStatus.INFRASTRUCTURE_FAILED, rejected.status());
+        assertTrue(rejected.errorSummary().toLowerCase().contains("unsafe"));
+
+        runner.runValidation(
+                SnapshotKind.ORIGINAL, sampleCtx, files, null,
+                List.of(ValidationStage.COMPILE), ValidationResourceLimits.defaults(true),
+                name -> started.set(true),
+                name -> finished.set(true)
+        );
+        assertTrue(started.get());
+        assertTrue(finished.get());
+        assertTrue(runner.cancelContainer("upgradeguard-val-test"));
+        assertTrue(cancelled.get());
+    }
 }

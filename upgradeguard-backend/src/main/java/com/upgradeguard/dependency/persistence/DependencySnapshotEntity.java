@@ -102,6 +102,10 @@ public class DependencySnapshotEntity {
         return analysisRunId;
     }
 
+    public void linkAnalysisRun(UUID analysisRunId) {
+        this.analysisRunId = analysisRunId;
+    }
+
     public String getCommitSha() {
         return commitSha;
     }

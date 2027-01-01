@@ -2,6 +2,7 @@ package com.upgradeguard.analysis.dto;
 
 import com.upgradeguard.dependency.dto.DiagnosticResponse;
 import com.upgradeguard.dependency.dto.ProjectInfoResponse;
+import com.upgradeguard.impact.analyzer.dto.ApiCompatibilityAnalysisResult;
 import com.upgradeguard.impact.comparison.dto.GraphComparisonResponse;
 import com.upgradeguard.impact.reduction.dto.ContextReductionResponse;
 import com.upgradeguard.impact.risk.dto.UpgradeRiskAssessment;
@@ -27,11 +28,39 @@ public record AnalysisResponse(
         List<String> unverifiedAreas,
         List<StageExecutionRecord> stageExecutions,
         List<DiagnosticResponse> diagnostics,
-        String compatibilityNote
+        String compatibilityNote,
+        ApiCompatibilityAnalysisResult apiCompatibility
 ) {
     public static final String DEFAULT_COMPATIBILITY_NOTE =
             "UpgradeGuard combines dependency-graph analysis, impact signatures, context reduction, "
-                    + "and isolated Maven build validation. Successful analysis does NOT guarantee runtime compatibility.";
+                    + "structural API compatibility analysis, and isolated Maven build validation. "
+                    + "Successful analysis does NOT guarantee runtime compatibility.";
+
+    public AnalysisResponse(
+            String analysisId,
+            AnalysisOverallStatus overallStatus,
+            ProjectInfoResponse project,
+            List<AppliedUpgradeResponse> upgrades,
+            BuildContextSummaryResponse contextSummary,
+            GraphComparisonResponse graphComparison,
+            ImpactSignatureResponse impactSignatures,
+            ContextReductionResponse contextReduction,
+            ValidationResponse validation,
+            UpgradeRiskAssessment riskAssessment,
+            List<String> positiveEvidence,
+            List<String> negativeEvidence,
+            List<String> unverifiedAreas,
+            List<StageExecutionRecord> stageExecutions,
+            List<DiagnosticResponse> diagnostics,
+            String compatibilityNote
+    ) {
+        this(
+                analysisId, overallStatus, project, upgrades, contextSummary,
+                graphComparison, impactSignatures, contextReduction, validation,
+                riskAssessment, positiveEvidence, negativeEvidence, unverifiedAreas,
+                stageExecutions, diagnostics, compatibilityNote, null
+        );
+    }
 
     public AnalysisResponse {
         upgrades = upgrades == null ? List.of() : List.copyOf(upgrades);

@@ -5,6 +5,8 @@ import com.upgradeguard.analysis.dto.AnalysisResponse;
 import com.upgradeguard.analysis.dto.AnalysisStageStatus;
 import com.upgradeguard.analysis.dto.BuildContextSummaryResponse;
 import com.upgradeguard.analysis.dto.StageExecutionRecord;
+import com.upgradeguard.analysis.job.AnalysisJobService.JobCancelledException;
+import com.upgradeguard.analysis.job.AnalysisProgressListener;
 import com.upgradeguard.dependency.discovery.BuildFileContent;
 import com.upgradeguard.dependency.discovery.BuildTool;
 import com.upgradeguard.dependency.discovery.DependencyDiscoveryService;
@@ -15,9 +17,14 @@ import com.upgradeguard.dependency.dto.DependencyGraphRequest;
 import com.upgradeguard.dependency.dto.DependencyGraphResponse;
 import com.upgradeguard.dependency.dto.DiagnosticResponse;
 import com.upgradeguard.dependency.dto.ProjectInfoResponse;
+import com.upgradeguard.dependency.graph.MavenResolverConfiguration;
 import com.upgradeguard.dependency.service.DependencyContextGraphApiService;
 import com.upgradeguard.github.dto.RepositorySnapshot;
 import com.upgradeguard.github.service.GitHubService;
+import com.upgradeguard.impact.analyzer.ApiUsageAnalyzer;
+import com.upgradeguard.impact.analyzer.SourceCodeAnalyzer;
+import com.upgradeguard.impact.analyzer.dto.ApiCompatibilityAnalysisResult;
+import com.upgradeguard.impact.analyzer.dto.SourceCodeAnalysisResult;
 import com.upgradeguard.impact.comparison.dto.GraphComparisonResponse;
 import com.upgradeguard.impact.comparison.service.GraphComparisonService;
 import com.upgradeguard.impact.reduction.dto.ContextReductionResponse;
@@ -83,6 +90,8 @@ public class AnalysisOrchestrationService {
     private final DockerMavenValidationRunner validationRunner;
     private final UpgradeRiskAssessor riskAssessor;
     private final AnalysisPersistenceService persistenceService;
+    private final SourceCodeAnalyzer sourceCodeAnalyzer;
+    private final ApiUsageAnalyzer apiUsageAnalyzer;
 
     public AnalysisOrchestrationService(
             DependencyDiscoveryService dependencyDiscoveryService,
@@ -105,6 +114,36 @@ public class AnalysisOrchestrationService {
                 contextReductionService,
                 validationRunner,
                 riskAssessor,
+                null,
+                null,
+                null
+        );
+    }
+
+    public AnalysisOrchestrationService(
+            DependencyDiscoveryService dependencyDiscoveryService,
+            GitHubService gitHubService,
+            DependencyContextGraphApiService contextGraphApiService,
+            MavenPomVersionUpdater pomVersionUpdater,
+            GraphComparisonService graphComparisonService,
+            ImpactSignatureService impactSignatureService,
+            ContextReductionService contextReductionService,
+            DockerMavenValidationRunner validationRunner,
+            UpgradeRiskAssessor riskAssessor,
+            AnalysisPersistenceService persistenceService
+    ) {
+        this(
+                dependencyDiscoveryService,
+                gitHubService,
+                contextGraphApiService,
+                pomVersionUpdater,
+                graphComparisonService,
+                impactSignatureService,
+                contextReductionService,
+                validationRunner,
+                riskAssessor,
+                persistenceService,
+                null,
                 null
         );
     }
@@ -120,7 +159,9 @@ public class AnalysisOrchestrationService {
             ContextReductionService contextReductionService,
             DockerMavenValidationRunner validationRunner,
             UpgradeRiskAssessor riskAssessor,
-            AnalysisPersistenceService persistenceService
+            AnalysisPersistenceService persistenceService,
+            SourceCodeAnalyzer sourceCodeAnalyzer,
+            ApiUsageAnalyzer apiUsageAnalyzer
     ) {
         this.dependencyDiscoveryService = dependencyDiscoveryService;
         this.gitHubService = gitHubService;
@@ -132,22 +173,44 @@ public class AnalysisOrchestrationService {
         this.validationRunner = validationRunner;
         this.riskAssessor = riskAssessor;
         this.persistenceService = persistenceService;
+        this.sourceCodeAnalyzer = sourceCodeAnalyzer;
+        this.apiUsageAnalyzer = apiUsageAnalyzer;
     }
 
     public AnalysisResponse runAnalysis(ValidationRequest request)
             throws IOException, InterruptedException {
+        return runAnalysis(request, null, null);
+    }
+
+    public AnalysisResponse runAnalysis(ValidationRequest request, UUID ownerUserId)
+            throws IOException, InterruptedException {
+        return runAnalysis(request, ownerUserId, null);
+    }
+
+    public AnalysisResponse runAnalysis(
+            ValidationRequest request,
+            UUID ownerUserId,
+            AnalysisProgressListener progressListener
+    ) throws IOException, InterruptedException {
         if (request == null) {
             throw new IllegalArgumentException("Request body is required.");
         }
         if (request.upgrades() == null || request.upgrades().isEmpty()) {
             throw new IllegalArgumentException("At least one upgrade proposal is required.");
         }
+        if ((request.snapshotId() != null || request.upgradedSnapshotId() != null) && ownerUserId == null) {
+            throw new IllegalArgumentException(
+                    "Authentication is required to associate dependency snapshots with an analysis run."
+            );
+        }
 
+        AnalysisProgressListener listener = progressListener == null ? AnalysisProgressListener.NO_OP : progressListener;
         String analysisId = "an-" + UUID.randomUUID().toString().substring(0, 12);
         List<StageExecutionRecord> stages = new ArrayList<>();
         Set<DiagnosticResponse> allDiagnostics = new LinkedHashSet<>();
 
         // Stage 1: Snapshot & Maven discovery (executed ONCE).
+        reportStageAndCheckCancel(listener, "DISCOVERY", 5);
         long s1 = now();
         LoadedSnapshot originalSnapshot = loadSnapshotOnce(request);
         stages.add(new StageExecutionRecord(
@@ -163,6 +226,7 @@ public class AnalysisOrchestrationService {
                 : null;
 
         // Stage 2 & 3: Context generation & BEFORE graph resolution (executed ONCE).
+        reportStageAndCheckCancel(listener, "ORIGINAL_GRAPH_RESOLUTION", 15);
         long s2 = now();
         DependencyGraphResponse beforeGraphs = contextGraphApiService.resolveGraphs(new DependencyGraphRequest(
                 originalSnapshot.project().repositoryUrl(),
@@ -199,6 +263,7 @@ public class AnalysisOrchestrationService {
         ));
 
         // Stage 4: Isolated upgrade application & AFTER graph resolution (executed ONCE).
+        reportStageAndCheckCancel(listener, "UPGRADE_SIMULATION", 30);
         long s4 = now();
         MavenPomVersionUpdater.UpdateResult updateResult = pomVersionUpdater.applyUpgrades(
                 originalSnapshot.files(),
@@ -260,6 +325,7 @@ public class AnalysisOrchestrationService {
         ));
 
         // Stage 5: Before/after graph comparison (reusing simulation — no re-resolution).
+        reportStageAndCheckCancel(listener, "GRAPH_COMPARISON", 45);
         long s5 = now();
         GraphComparisonResponse comparison = graphComparisonService.compareSimulation(simulation);
         allDiagnostics.addAll(comparison.diagnostics());
@@ -272,6 +338,7 @@ public class AnalysisOrchestrationService {
         ));
 
         // Stage 6: Impact signature generation (reusing comparison).
+        reportStageAndCheckCancel(listener, "IMPACT_SIGNATURES", 55);
         long s6 = now();
         ImpactSignatureResponse signatures = impactSignatureService.generateFromComparison(comparison);
         allDiagnostics.addAll(signatures.diagnostics());
@@ -286,7 +353,32 @@ public class AnalysisOrchestrationService {
                         + signatures.summary().distinctFullSignatures() + " distinct FULL)."
         ));
 
+        // Stage 6b: Source-code and structural API compatibility analysis (when analyzers & project directory are available).
+        reportStageAndCheckCancel(listener, "SOURCE_AND_API_ANALYSIS", 65);
+        long sApi = now();
+        ApiCompatibilityAnalysisResult apiCompatibility = runSourceAndApiAnalysis(request, comparison, localRepoPath);
+        if (apiCompatibility != null) {
+            allDiagnostics.addAll(apiCompatibility.diagnostics());
+            AnalysisStageStatus apiStageStatus = switch (apiCompatibility.status()) {
+                case "COMPLETED", "NO_VERSION_CHANGES" -> AnalysisStageStatus.SUCCEEDED;
+                case "PARTIAL", "NO_SOURCE_FILES", "INSUFFICIENT_EVIDENCE" -> AnalysisStageStatus.SUCCEEDED_WITH_WARNINGS;
+                default -> AnalysisStageStatus.SUCCEEDED_WITH_WARNINGS;
+            };
+            stages.add(new StageExecutionRecord(
+                    "SOURCE_AND_API_ANALYSIS",
+                    apiStageStatus,
+                    elapsedMs(sApi),
+                    "API analysis status: " + apiCompatibility.status()
+                            + " (confirmedBreaking=" + apiCompatibility.confirmedBreakingCount()
+                            + ", potentialBreaking=" + apiCompatibility.potentialBreakingCount()
+                            + ", compatible=" + apiCompatibility.compatibleCount()
+                            + ", unresolved=" + apiCompatibility.unresolvedCount()
+                            + ", insufficient=" + apiCompatibility.insufficientEvidenceCount() + ")."
+            ));
+        }
+
         // Stage 7: Coverage-preserving build-context reduction (reusing signatures).
+        reportStageAndCheckCancel(listener, "CONTEXT_REDUCTION", 72);
         long s7 = now();
         ContextReductionResponse reduction = contextReductionService.reduceFromSignatures(signatures);
         allDiagnostics.addAll(reduction.diagnostics());
@@ -299,13 +391,15 @@ public class AnalysisOrchestrationService {
         ));
 
         // Stage 8: Isolated Docker validation of representative contexts (using already-staged snapshots).
+        reportStageAndCheckCancel(listener, "DOCKER_VALIDATION", 82);
         long s8 = now();
         ValidationResponse validation = runRepresentativeValidation(
                 request,
                 originalSnapshot.files(),
                 updateResult.updatedBuildFiles(),
                 localRepoPath,
-                reduction
+                reduction,
+                listener
         );
         allDiagnostics.addAll(validation.diagnostics());
         AnalysisStageStatus valStageStatus = switch (validation.overallStatus()) {
@@ -325,9 +419,10 @@ public class AnalysisOrchestrationService {
                         + ", inconclusive=" + validation.summary().inconclusiveCount() + ")."
         ));
 
-        // Stage 9: Evidence-based risk assessment (reusing comparison, signatures, validation).
+        // Stage 9: Evidence-based risk assessment (reusing comparison, signatures, validation, API compatibility).
+        reportStageAndCheckCancel(listener, "RISK_ASSESSMENT", 92);
         long s9 = now();
-        UpgradeRiskAssessment risk = riskAssessor.assess(comparison, signatures, validation);
+        UpgradeRiskAssessment risk = riskAssessor.assess(comparison, signatures, validation, apiCompatibility);
         allDiagnostics.addAll(risk.diagnostics());
         stages.add(new StageExecutionRecord(
                 "RISK_ASSESSMENT",
@@ -355,14 +450,67 @@ public class AnalysisOrchestrationService {
                 risk.unverifiedAreas(),
                 List.copyOf(stages),
                 List.copyOf(allDiagnostics),
-                AnalysisResponse.DEFAULT_COMPATIBILITY_NOTE
+                AnalysisResponse.DEFAULT_COMPATIBILITY_NOTE,
+                apiCompatibility
         );
 
         if (persistenceService != null) {
-            persistenceService.save(response);
+            reportStageAndCheckCancel(listener, "PERSISTENCE", 98);
+            persistenceService.save(response, ownerUserId, request.snapshotId(), request.upgradedSnapshotId());
         }
 
+        listener.onStage("COMPLETED", 100);
         return response;
+    }
+
+    private void reportStageAndCheckCancel(AnalysisProgressListener listener, String stage, int percent) {
+        if (listener.isCancellationRequested()) {
+            throw new JobCancelledException("Analysis job cancelled before stage " + stage + ".");
+        }
+        listener.onStage(stage, percent);
+    }
+
+    private ApiCompatibilityAnalysisResult runSourceAndApiAnalysis(
+            ValidationRequest request,
+            GraphComparisonResponse comparison,
+            Path localRepoPath
+    ) {
+        if (sourceCodeAnalyzer == null || apiUsageAnalyzer == null) {
+            return null;
+        }
+        String projectDir = request.projectDirectory();
+        if (projectDir == null || projectDir.isBlank()) {
+            return null;
+        }
+        Path projectPath = Path.of(projectDir.trim()).toAbsolutePath().normalize();
+        SourceCodeAnalysisResult sourceResult = sourceCodeAnalyzer.analyzeProject(projectPath);
+
+        Path effectiveLocalRepo = localRepoPath != null
+                ? localRepoPath
+                : Path.of(System.getProperty("user.home"), ".m2", "repository").toAbsolutePath().normalize();
+        boolean offline = Boolean.TRUE.equals(request.offline());
+        MavenResolverConfiguration resolverConfig = offline
+                ? MavenResolverConfiguration.offline(effectiveLocalRepo)
+                : MavenResolverConfiguration.mavenCentral(effectiveLocalRepo);
+
+        ApiCompatibilityAnalysisResult apiResult = apiUsageAnalyzer.analyze(sourceResult, comparison, resolverConfig);
+        if (!sourceResult.diagnostics().isEmpty()) {
+            List<DiagnosticResponse> merged = new ArrayList<>(sourceResult.diagnostics());
+            merged.addAll(apiResult.diagnostics());
+            return new ApiCompatibilityAnalysisResult(
+                    apiResult.status(),
+                    apiResult.analyzedDependencies(),
+                    apiResult.sourceFilesAnalyzed(),
+                    apiResult.findings(),
+                    apiResult.confirmedBreakingCount(),
+                    apiResult.potentialBreakingCount(),
+                    apiResult.compatibleCount(),
+                    apiResult.unresolvedCount(),
+                    apiResult.insufficientEvidenceCount(),
+                    merged
+            );
+        }
+        return apiResult;
     }
 
     private ValidationResponse runRepresentativeValidation(
@@ -370,7 +518,8 @@ public class AnalysisOrchestrationService {
             List<BuildFileContent> originalSnapshot,
             List<BuildFileContent> upgradedSnapshot,
             Path localRepoPath,
-            ContextReductionResponse reduction
+            ContextReductionResponse reduction,
+            AnalysisProgressListener listener
     ) {
         boolean offline = Boolean.TRUE.equals(request.offline());
         ValidationResourceLimits limits = request.limits() == null
@@ -386,13 +535,21 @@ public class AnalysisOrchestrationService {
         int infraFail = 0, timedOut = 0, cancelled = 0;
 
         for (RepresentativeContextGroup group : reduction.groups()) {
+            if (listener.isCancellationRequested()) {
+                throw new JobCancelledException("Analysis job cancelled before validating context " + group.representativeContextId() + ".");
+            }
             ValidationEvidence orig = validationRunner.runValidation(
                     SnapshotKind.ORIGINAL, group.representativeContext(),
-                    originalSnapshot, localRepoPath, validationStages, limits
+                    originalSnapshot, localRepoPath, validationStages, limits,
+                    listener::onContainerStarted, listener::onContainerFinished
             );
+            if (listener.isCancellationRequested()) {
+                throw new JobCancelledException("Analysis job cancelled during validation of context " + group.representativeContextId() + ".");
+            }
             ValidationEvidence upg = validationRunner.runValidation(
                     SnapshotKind.UPGRADED, group.representativeContext(),
-                    upgradedSnapshot, localRepoPath, validationStages, limits
+                    upgradedSnapshot, localRepoPath, validationStages, limits,
+                    listener::onContainerStarted, listener::onContainerFinished
             );
 
             String outcome = classifyPairOutcome(orig.status(), upg.status());

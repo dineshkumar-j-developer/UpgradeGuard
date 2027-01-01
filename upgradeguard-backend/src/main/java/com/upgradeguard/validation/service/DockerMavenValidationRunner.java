@@ -49,6 +49,19 @@ public class DockerMavenValidationRunner {
             List<ValidationStage> stages,
             ValidationResourceLimits limits
     ) {
+        return runValidation(snapshotKind, contextSignature, snapshotFiles, optionalLocalRepoDir, stages, limits, null, null);
+    }
+
+    public ValidationEvidence runValidation(
+            SnapshotKind snapshotKind,
+            ImpactSignature contextSignature,
+            List<BuildFileContent> snapshotFiles,
+            Path optionalLocalRepoDir,
+            List<ValidationStage> stages,
+            ValidationResourceLimits limits,
+            java.util.function.Consumer<String> onContainerStarted,
+            java.util.function.Consumer<String> onContainerFinished
+    ) {
         String containerName = "upgradeguard-val-"
                 + snapshotKind.name().toLowerCase()
                 + "-"
@@ -109,8 +122,17 @@ public class DockerMavenValidationRunner {
                 );
             }
 
-            ContainerCommandExecutor.ExecutionOutcome outcome =
-                    commandExecutor.execute(containerName, command, limits.timeoutSeconds());
+            if (onContainerStarted != null) {
+                onContainerStarted.accept(containerName);
+            }
+            ContainerCommandExecutor.ExecutionOutcome outcome;
+            try {
+                outcome = commandExecutor.execute(containerName, command, limits.timeoutSeconds());
+            } finally {
+                if (onContainerFinished != null) {
+                    onContainerFinished.accept(containerName);
+                }
+            }
 
             if (outcome.timedOut() || outcome.cancelled() || outcome.startupFailed()) {
                 containerCleaned = commandExecutor.forceRemoveContainer(containerName);
@@ -154,18 +176,29 @@ public class DockerMavenValidationRunner {
         }
     }
 
+    public boolean cancelContainer(String containerName) {
+        return commandExecutor.forceRemoveContainer(containerName);
+    }
+
     private void stageFiles(List<BuildFileContent> files, Path targetDir) throws IOException {
         for (BuildFileContent file : files) {
             if (file.buildTool() != BuildTool.MAVEN) {
                 continue;
             }
-            Path rel = Path.of(file.filePath()).normalize();
+            String rawPath = file.filePath();
+            if (rawPath == null || rawPath.isBlank() || rawPath.indexOf('\0') >= 0) {
+                throw new IOException("Refusing invalid snapshot path: " + rawPath);
+            }
+            Path rel = Path.of(rawPath).normalize();
             if (rel.isAbsolute() || rel.startsWith("..")) {
-                throw new IOException("Refusing unsafe snapshot path: " + file.filePath());
+                throw new IOException("Refusing unsafe snapshot path: " + rawPath);
             }
             Path destination = targetDir.resolve(rel).normalize();
             if (!destination.startsWith(targetDir)) {
-                throw new IOException("Refusing path traversal outside snapshot dir: " + file.filePath());
+                throw new IOException("Refusing path traversal outside snapshot dir: " + rawPath);
+            }
+            if (Files.isSymbolicLink(destination) || (destination.getParent() != null && Files.isSymbolicLink(destination.getParent()))) {
+                throw new IOException("Refusing symbolic link in snapshot dir: " + rawPath);
             }
             Files.createDirectories(destination.getParent());
             Files.writeString(destination, file.content());

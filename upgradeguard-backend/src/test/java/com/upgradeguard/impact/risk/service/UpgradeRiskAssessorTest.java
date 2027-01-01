@@ -171,6 +171,35 @@ class UpgradeRiskAssessorTest {
         assertEquals(a.explanation(), b.explanation());
     }
 
+    @Test
+    void shouldIncorporateApiCompatibilityFindingsWithoutInflatingUnresolvedOrInsufficient() {
+        GraphComparisonResponse cmp = comparison(List.of(context("ctx-1", "FULL", true,
+                List.of(change(DependencyChangeType.VERSION_CHANGED, "com.a:lib:jar")))));
+        ImpactSignatureResponse sig = signatures(List.of(sig("ctx-1", "FULL", "h1")));
+        ValidationResponse passVal = validation("ctx-1", ValidationResultStatus.PASSED, ValidationResultStatus.PASSED, null, "PASSED");
+
+        com.upgradeguard.impact.analyzer.dto.ApiCompatibilityAnalysisResult confirmedBreak =
+                new com.upgradeguard.impact.analyzer.dto.ApiCompatibilityAnalysisResult(
+                        "COMPLETED", 1, 1, List.of(), 1, 0, 2, 0, 0, List.of()
+                );
+        UpgradeRiskAssessment breakRisk = assessor.assess(cmp, sig, passVal, confirmedBreak);
+        assertEquals(RiskCategory.HIGH, breakRisk.riskCategory());
+        assertEquals(35, breakRisk.score()); // 5 (version) + 30 (confirmed break)
+        assertTrue(breakRisk.contributingFactors().stream().anyMatch(f -> "API_CONFIRMED_BREAKING_CHANGE".equals(f.factor())));
+        assertTrue(breakRisk.explanation().contains("confirmedBreaking=1"));
+
+        com.upgradeguard.impact.analyzer.dto.ApiCompatibilityAnalysisResult unresolvedOnly =
+                new com.upgradeguard.impact.analyzer.dto.ApiCompatibilityAnalysisResult(
+                        "PARTIAL", 1, 1, List.of(), 0, 0, 0, 5, 1, List.of()
+                );
+        UpgradeRiskAssessment unresolvedRisk = assessor.assess(cmp, sig, passVal, unresolvedOnly);
+        assertEquals(RiskCategory.LOW, unresolvedRisk.riskCategory());
+        assertEquals(5, unresolvedRisk.score()); // unresolved & insufficient add 0 points
+        assertEquals(ConfidenceLevel.MEDIUM, unresolvedRisk.confidence()); // downgraded due to insufficient metadata
+        assertTrue(unresolvedRisk.unverifiedAreas().stream().anyMatch(u -> u.contains("unresolved")));
+        assertTrue(unresolvedRisk.unverifiedAreas().stream().anyMatch(u -> u.contains("insufficient")));
+    }
+
     private DependencyChangeResponse change(DependencyChangeType type, String key) {
         return new DependencyChangeResponse(type, key, "1.0", "2.0", "compile", "compile", 1, 1, false, false, List.of(), List.of(), null, null, "");
     }

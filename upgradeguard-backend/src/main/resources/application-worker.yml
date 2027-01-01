@@ -4,6 +4,8 @@ spring:
 
 upgradeguard:
   worker:
+    enabled: ${WORKER_ENABLED:true}
     concurrency: ${WORKER_CONCURRENCY:2}
+    queue-capacity: ${WORKER_QUEUE_CAPACITY:20}
     poll-interval-ms: ${WORKER_POLL_INTERVAL_MS:2000}
     lease-seconds: ${WORKER_LEASE_SECONDS:120}

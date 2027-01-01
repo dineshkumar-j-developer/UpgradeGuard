@@ -18,6 +18,10 @@ import java.util.concurrent.TimeUnit;
 public class ProcessDockerCommandExecutor implements ContainerCommandExecutor {
 
     private static final int MAX_OUTPUT_BYTES = 256 * 1024;
+    private static final List<String> ALLOWED_CLIENT_ENV = List.of(
+            "PATH", "Path", "HOME", "USERPROFILE", "SYSTEMROOT", "SystemRoot",
+            "TEMP", "TMP", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT"
+    );
 
     @Override
     public boolean isDockerAvailable() {
@@ -50,7 +54,9 @@ public class ProcessDockerCommandExecutor implements ContainerCommandExecutor {
         try {
             ProcessBuilder builder = new ProcessBuilder(command);
             builder.redirectErrorStream(true);
-            // Do not leak backend environment secrets into the docker client environment.
+            // Strip backend secrets (DB_PASSWORD, JWT_SIGNING_SECRET, GITHUB_TOKEN, etc.)
+            // from the Docker CLI child process environment.
+            scrubEnvironment(builder.environment());
             process = builder.start();
         } catch (IOException e) {
             return new ExecutionOutcome(
@@ -133,9 +139,22 @@ public class ProcessDockerCommandExecutor implements ContainerCommandExecutor {
         }
     }
 
+    private void scrubEnvironment(java.util.Map<String, String> env) {
+        java.util.Map<String, String> retained = new java.util.LinkedHashMap<>();
+        for (String key : ALLOWED_CLIENT_ENV) {
+            String value = env.get(key);
+            if (value != null) {
+                retained.put(key, value);
+            }
+        }
+        env.clear();
+        env.putAll(retained);
+    }
+
     private void readBounded(InputStream input, ByteArrayOutputStream output) {
         byte[] buffer = new byte[4096];
         int total = 0;
+        boolean truncated = false;
         try {
             int read;
             while ((read = input.read(buffer)) != -1) {
@@ -143,7 +162,16 @@ public class ProcessDockerCommandExecutor implements ContainerCommandExecutor {
                     int toWrite = Math.min(read, MAX_OUTPUT_BYTES - total);
                     output.write(buffer, 0, toWrite);
                     total += toWrite;
+                    if (toWrite < read) {
+                        truncated = true;
+                    }
+                } else {
+                    truncated = true;
                 }
+            }
+            if (truncated) {
+                output.write("\n[UpgradeGuard: validation output truncated at 256 KiB]\n"
+                        .getBytes(StandardCharsets.UTF_8));
             }
         } catch (IOException ignored) {
             // Stream closed on termination.

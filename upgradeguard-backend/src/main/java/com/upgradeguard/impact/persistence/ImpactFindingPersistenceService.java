@@ -5,6 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.upgradeguard.common.exception.ResourceNotFoundException;
 import com.upgradeguard.dependency.persistence.DependencySnapshotEntity;
 import com.upgradeguard.dependency.persistence.DependencySnapshotRepository;
+import com.upgradeguard.impact.analyzer.ImpactMapper;
+import com.upgradeguard.impact.analyzer.dto.ApiCompatibilityAnalysisResult;
+import com.upgradeguard.impact.analyzer.dto.ApiCompatibilityFinding;
 import com.upgradeguard.impact.comparison.dto.ContextComparisonResponse;
 import com.upgradeguard.impact.comparison.dto.DependencyChangeType;
 import com.upgradeguard.impact.comparison.dto.ModuleComparisonResponse;
@@ -39,6 +42,7 @@ public class ImpactFindingPersistenceService {
     private final ImpactFindingRepository findingRepository;
     private final ImpactSignatureGenerator signatureGenerator;
     private final ObjectMapper objectMapper;
+    private final ImpactMapper impactMapper;
 
     public ImpactFindingPersistenceService(
             DependencySnapshotRepository snapshotRepository,
@@ -46,10 +50,22 @@ public class ImpactFindingPersistenceService {
             ImpactSignatureGenerator signatureGenerator,
             ObjectMapper objectMapper
     ) {
+        this(snapshotRepository, findingRepository, signatureGenerator, objectMapper, new ImpactMapper());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ImpactFindingPersistenceService(
+            DependencySnapshotRepository snapshotRepository,
+            ImpactFindingRepository findingRepository,
+            ImpactSignatureGenerator signatureGenerator,
+            ObjectMapper objectMapper,
+            ImpactMapper impactMapper
+    ) {
         this.snapshotRepository = snapshotRepository;
         this.findingRepository = findingRepository;
         this.signatureGenerator = signatureGenerator;
         this.objectMapper = objectMapper;
+        this.impactMapper = impactMapper == null ? new ImpactMapper() : impactMapper;
     }
 
     @Transactional(readOnly = true)
@@ -63,6 +79,58 @@ public class ImpactFindingPersistenceService {
                 .stream()
                 .map(ImpactFindingPersistenceService::toDto)
                 .toList();
+    }
+
+    /**
+     * Lightweight SQL aggregation for analysis history views; never loads full finding rows.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, ImpactFindingSummaryDto> summarizeBySnapshotIds(
+            UUID ownerUserId,
+            Collection<UUID> snapshotIds
+    ) {
+        if (ownerUserId == null || snapshotIds == null || snapshotIds.isEmpty()) {
+            return Map.of();
+        }
+        List<ImpactFindingRepository.ImpactFindingAggregateRow> rows =
+                findingRepository.summarizeBySnapshotIdsAndOwnerUserId(snapshotIds, ownerUserId);
+
+        Map<UUID, long[]> accum = new LinkedHashMap<>();
+        // [0]=total, [1]=graph, [2]=api, [3]=source, [4]=confirmedBreak, [5]=potentialBreak, [6]=unresolved, [7]=insufficient
+        for (ImpactFindingRepository.ImpactFindingAggregateRow row : rows) {
+            long[] counts = accum.computeIfAbsent(row.getSnapshotId(), k -> new long[8]);
+            long c = row.getFindingCount();
+            counts[0] += c;
+            String dim = nullSafe(row.getDimension());
+            switch (dim) {
+                case "GRAPH_CHANGE" -> counts[1] += c;
+                case "API_COMPATIBILITY" -> counts[2] += c;
+                case "SOURCE_USAGE" -> counts[3] += c;
+                default -> {
+                }
+            }
+            String risk = nullSafe(row.getRiskCategory());
+            String code = nullSafe(row.getFindingCode());
+            if ("API_COMPATIBILITY".equals(dim)) {
+                if ("CRITICAL".equals(risk)) {
+                    counts[4] += c;
+                } else if ("HIGH".equals(risk)) {
+                    counts[5] += c;
+                } else if ("INSUFFICIENT_METADATA".equals(code) || "INSUFFICIENT_EVIDENCE".equals(risk)) {
+                    counts[7] += c;
+                }
+            } else if ("SOURCE_USAGE".equals(dim)) {
+                counts[6] += c;
+            } else if ("INSUFFICIENT_EVIDENCE".equals(risk)) {
+                counts[7] += c;
+            }
+        }
+
+        Map<UUID, ImpactFindingSummaryDto> summaries = new LinkedHashMap<>();
+        accum.forEach((snapId, a) -> summaries.put(snapId, new ImpactFindingSummaryDto(
+                a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]
+        )));
+        return summaries;
     }
 
     @Transactional
@@ -178,7 +246,7 @@ public class ImpactFindingPersistenceService {
         }
 
         // Preserve existing findings when comparison is empty, UNAVAILABLE, or PARTIAL.
-        // Only prune obsolete findings for modules where the new comparison has FULL evidence.
+        // Only prune obsolete GRAPH_CHANGE findings for modules where the new comparison has FULL evidence.
         boolean comparisonHasFullEvidence = !contextSignature.moduleSignatures().isEmpty()
                 && "FULL".equals(normalizeCompleteness(contextSignature.confidence()));
 
@@ -190,7 +258,8 @@ public class ImpactFindingPersistenceService {
                 continue;
             }
             String modSource = nullSafe(existing.getModuleSourceFile());
-            if (comparisonHasFullEvidence && modulesWithSufficientEvidence.contains(modSource)) {
+            boolean isGraphDimension = DIMENSION_GRAPH_CHANGE.equals(existing.getDimension());
+            if (isGraphDimension && comparisonHasFullEvidence && modulesWithSufficientEvidence.contains(modSource)) {
                 toDelete.add(existing);
             } else {
                 preservedExisting.add(existing);
@@ -211,6 +280,101 @@ public class ImpactFindingPersistenceService {
         );
         result.addAll(retainedOrUpdated);
         result.addAll(preservedExisting);
+        result.addAll(savedNew);
+        result.sort(FINDING_ORDER);
+
+        return result.stream()
+                .map(ImpactFindingPersistenceService::toDto)
+                .toList();
+    }
+
+    /**
+     * Persists API compatibility ({@code API_COMPATIBILITY}) and source usage ({@code SOURCE_USAGE})
+     * findings into the shared {@code impact_findings} table with deterministic SHA-256 deduplication.
+     * Existing rows with the same identity are updated in place to preserve row IDs and avoid duplicates.
+     */
+    @Transactional
+    public List<ImpactFindingDto> persistApiCompatibilityFindings(
+            UUID ownerUserId,
+            UUID snapshotId,
+            String contextKey,
+            String defaultModuleSourceFile,
+            String graphCompleteness,
+            ApiCompatibilityAnalysisResult apiResult
+    ) {
+        if (apiResult == null) {
+            throw new IllegalArgumentException("API compatibility analysis result is required.");
+        }
+        DependencySnapshotEntity snapshot = requireOwnedSnapshot(ownerUserId, snapshotId);
+        String targetContextKey = nullSafe(contextKey);
+        String completeness = normalizeCompleteness(graphCompleteness);
+
+        List<ImpactFindingEntity> existingAll = findingRepository
+                .findBySnapshotIdAndOwnerUserIdOrderByModuleSourceFileAscContextKeyAscDimensionAscFindingCodeAscSignatureHashAsc(
+                        snapshot.getId(),
+                        ownerUserId
+                );
+        Map<FindingIdentity, ImpactFindingEntity> existingByIdentity = new LinkedHashMap<>();
+        for (ImpactFindingEntity existing : existingAll) {
+            if (Objects.equals(nullSafe(existing.getContextKey()), targetContextKey)) {
+                existingByIdentity.putIfAbsent(identityOf(existing), existing);
+            }
+        }
+
+        List<ImpactFindingEntity> toInsert = new ArrayList<>();
+        List<ImpactFindingEntity> retainedOrUpdated = new ArrayList<>();
+        Set<FindingIdentity> incomingIdentities = new HashSet<>();
+
+        for (ApiCompatibilityFinding finding : apiResult.findings()) {
+            ImpactMapper.MappedImpactFinding mapped = impactMapper.map(finding, defaultModuleSourceFile);
+            FindingIdentity identity = new FindingIdentity(
+                    nullSafe(mapped.moduleSourceFile()),
+                    targetContextKey,
+                    mapped.dimension(),
+                    mapped.findingCode(),
+                    nullSafe(mapped.signatureHash())
+            );
+            if (!incomingIdentities.add(identity)) {
+                continue;
+            }
+            String diagnosticsJson = toJson(mapped.diagnostics());
+            ImpactFindingEntity existing = existingByIdentity.get(identity);
+            if (existing != null) {
+                existing.updateDetails(
+                        mapped.riskCategory().name(),
+                        mapped.confidenceLevel().name(),
+                        completeness,
+                        "SHA-256",
+                        mapped.summary(),
+                        diagnosticsJson
+                );
+                retainedOrUpdated.add(existing);
+            } else {
+                toInsert.add(new ImpactFindingEntity(
+                        snapshot.getId(),
+                        snapshot.getRepositoryId(),
+                        ownerUserId,
+                        mapped.moduleSourceFile(),
+                        targetContextKey,
+                        mapped.dimension(),
+                        mapped.findingCode(),
+                        mapped.riskCategory().name(),
+                        mapped.confidenceLevel().name(),
+                        completeness,
+                        "SHA-256",
+                        mapped.signatureHash(),
+                        mapped.summary(),
+                        diagnosticsJson
+                ));
+            }
+        }
+
+        List<ImpactFindingEntity> savedNew = toInsert.isEmpty()
+                ? List.of()
+                : findingRepository.saveAll(toInsert);
+
+        List<ImpactFindingEntity> result = new ArrayList<>(retainedOrUpdated.size() + savedNew.size());
+        result.addAll(retainedOrUpdated);
         result.addAll(savedNew);
         result.sort(FINDING_ORDER);
 

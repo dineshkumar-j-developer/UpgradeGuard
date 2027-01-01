@@ -28,6 +28,15 @@ public class AnalysisRunEntity {
     @Column(name = "analysis_id", nullable = false, unique = true, length = 64)
     private String analysisId;
 
+    @Column(name = "owner_user_id")
+    private UUID ownerUserId;
+
+    @Column(name = "snapshot_id")
+    private UUID snapshotId;
+
+    @Column(name = "upgraded_snapshot_id")
+    private UUID upgradedSnapshotId;
+
     @Column(name = "repository_url", length = 2048)
     private String repositoryUrl;
 
@@ -167,8 +176,17 @@ public class AnalysisRunEntity {
         this.diagnostics.add(diagnostic);
     }
 
+    public void linkOwnershipAndSnapshots(UUID ownerUserId, UUID snapshotId, UUID upgradedSnapshotId) {
+        this.ownerUserId = ownerUserId;
+        this.snapshotId = snapshotId;
+        this.upgradedSnapshotId = upgradedSnapshotId;
+    }
+
     public UUID getId() { return id; }
     public String getAnalysisId() { return analysisId; }
+    public UUID getOwnerUserId() { return ownerUserId; }
+    public UUID getSnapshotId() { return snapshotId; }
+    public UUID getUpgradedSnapshotId() { return upgradedSnapshotId; }
     public String getRepositoryUrl() { return repositoryUrl; }
     public String getCommitSha() { return commitSha; }
     public String getOverallStatus() { return overallStatus; }

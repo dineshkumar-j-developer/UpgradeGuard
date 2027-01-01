@@ -11,9 +11,10 @@ This document describes the unified single-pass UpgradeGuard analysis pipeline e
 3. `UPGRADE_SIMULATION` — applies proposals once to an isolated working copy via `MavenPomVersionUpdater` and resolves `AFTER` graphs once (skipped if no upgrades were applied).
 4. `GRAPH_COMPARISON` — calls `GraphComparisonService.compareSimulation(simulation)`.
 5. `IMPACT_SIGNATURES` — calls `ImpactSignatureService.generateFromComparison(comparison)`.
-6. `CONTEXT_REDUCTION` — calls `ContextReductionService.reduceFromSignatures(signatures)`.
-7. `DOCKER_VALIDATION` — runs `DockerMavenValidationRunner` directly for each representative context using the already-loaded `ORIGINAL` and `UPGRADED` snapshots, tracing every original context ID back to its representative outcome.
-8. `RISK_ASSESSMENT` — calls `UpgradeRiskAssessor.assess(comparison, signatures, validation)`.
+6. `SOURCE_AND_API_ANALYSIS` — (optional, runs when `projectDirectory` and analyzers are available) calls `SourceCodeAnalyzer` + `ApiUsageAnalyzer` to compare AST source references against original/upgraded JAR bytecode metadata.
+7. `CONTEXT_REDUCTION` — calls `ContextReductionService.reduceFromSignatures(signatures)`.
+8. `DOCKER_VALIDATION` — runs `DockerMavenValidationRunner` directly for each representative context using the already-loaded `ORIGINAL` and `UPGRADED` snapshots, tracing every original context ID back to its representative outcome.
+9. `RISK_ASSESSMENT` — calls `UpgradeRiskAssessor.assess(comparison, signatures, validation, apiCompatibility)`.
 
 ## Overall Analysis Statuses (`AnalysisOverallStatus`)
 

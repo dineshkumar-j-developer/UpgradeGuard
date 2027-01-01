@@ -5,6 +5,7 @@ import com.upgradeguard.dependency.discovery.EffectiveModelBundle;
 import com.upgradeguard.dependency.discovery.MavenBuildContext;
 import org.apache.maven.model.Model;
 import org.apache.maven.repository.internal.MavenRepositorySystemUtils;
+import org.eclipse.aether.ConfigurationProperties;
 import org.eclipse.aether.DefaultRepositorySystemSession;
 import org.eclipse.aether.RepositorySystem;
 import org.eclipse.aether.artifact.Artifact;
@@ -20,8 +21,12 @@ import org.eclipse.aether.repository.RemoteRepository;
 import org.eclipse.aether.resolution.ArtifactDescriptorException;
 import org.eclipse.aether.resolution.ArtifactDescriptorRequest;
 import org.eclipse.aether.resolution.ArtifactDescriptorResult;
+import org.eclipse.aether.resolution.ArtifactRequest;
 import org.eclipse.aether.resolution.ArtifactResolutionException;
+import org.eclipse.aether.resolution.ArtifactResult;
 import org.eclipse.aether.supplier.RepositorySystemSupplier;
+import org.eclipse.aether.transfer.ArtifactNotFoundException;
+import org.eclipse.aether.transfer.ArtifactTransferException;
 import org.eclipse.aether.util.graph.manager.DependencyManagerUtils;
 import org.eclipse.aether.util.graph.transformer.ChainedDependencyGraphTransformer;
 import org.eclipse.aether.util.graph.transformer.ConflictResolver;
@@ -49,6 +54,10 @@ public class MavenDependencyGraphResolver {
 
     private static final Pattern CREDENTIAL_URL_PATTERN =
             Pattern.compile("(https?://)[^/@\\s]+:[^/@\\s]+@");
+    private static final Pattern BEARER_PATTERN =
+            Pattern.compile("(?i)(bearer\\s+)[A-Za-z0-9._\\-]+");
+    private static final int DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
+    private static final int DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
     private final RepositorySystem repositorySystem;
 
@@ -196,6 +205,229 @@ public class MavenDependencyGraphResolver {
                 List.copyOf(diagnostics),
                 complete
         );
+    }
+
+    /**
+     * Resolves a single Maven artifact (e.g., an original or upgraded dependency JAR)
+     * using the existing Eclipse Aether {@link RepositorySystem}.
+     *
+     * <p>Checks the configured local Maven repository first and validates the resulting file.
+     * In offline mode, never attempts remote downloads. In online mode, downloads from the
+     * configured remote repositories and caches into {@code config.localRepositoryPath()}.
+     * Never substitutes a different artifact version.
+     */
+    public ArtifactResolutionResult resolveArtifact(
+            ArtifactCoordinate coordinate,
+            MavenResolverConfiguration config
+    ) {
+        if (coordinate == null
+                || coordinate.groupId() == null || coordinate.groupId().isBlank()
+                || coordinate.artifactId() == null || coordinate.artifactId().isBlank()
+                || coordinate.version() == null || coordinate.version().isBlank()) {
+            return ArtifactResolutionResult.failed(
+                    coordinate,
+                    ArtifactResolutionFailureCategory.INVALID_ARTIFACT,
+                    "Artifact groupId, artifactId, and version are required."
+            );
+        }
+        if (config == null || config.localRepositoryPath() == null) {
+            return ArtifactResolutionResult.failed(
+                    coordinate,
+                    ArtifactResolutionFailureCategory.INVALID_ARTIFACT,
+                    "Local Maven repository path is required."
+            );
+        }
+
+        String ext = coordinate.extension().toLowerCase(java.util.Locale.ROOT);
+        if (!"jar".equals(ext) && !"pom".equals(ext) && !"war".equals(ext) && !"zip".equals(ext)) {
+            return ArtifactResolutionResult.failed(
+                    coordinate,
+                    ArtifactResolutionFailureCategory.UNSUPPORTED_FORMAT,
+                    "Unsupported artifact extension: " + coordinate.extension()
+            );
+        }
+
+        // Check local repository first using standard Maven layout so cached artifacts
+        // are reused immediately without remote network calls.
+        java.nio.file.Path localPath = localArtifactPath(config.localRepositoryPath(), coordinate);
+        if (java.nio.file.Files.isRegularFile(localPath)) {
+            ArtifactResolutionFailureCategory validationErr = validateResolvedFile(localPath, ext);
+            if (validationErr == ArtifactResolutionFailureCategory.NONE) {
+                return ArtifactResolutionResult.resolvedLocal(coordinate, localPath);
+            }
+            return ArtifactResolutionResult.failed(
+                    coordinate,
+                    validationErr,
+                    "Local cached artifact failed validation (" + validationErr + "): " + localPath.getFileName()
+            );
+        }
+
+        if (config.offline()) {
+            return ArtifactResolutionResult.failed(
+                    coordinate,
+                    ArtifactResolutionFailureCategory.OFFLINE_MISSING,
+                    "Artifact " + coordinate.coordinates() + " is not present in local repository (offline mode)."
+            );
+        }
+
+        List<RemoteRepository> remoteRepositories = buildRemoteRepositories(config);
+        if (remoteRepositories.isEmpty()) {
+            return ArtifactResolutionResult.failed(
+                    coordinate,
+                    ArtifactResolutionFailureCategory.REPOSITORY_UNAVAILABLE,
+                    "No remote Maven repositories are configured for online resolution of "
+                            + coordinate.coordinates() + "."
+            );
+        }
+
+        DefaultRepositorySystemSession session = createSession(null, config);
+        session.setConfigProperty(ConfigurationProperties.CONNECT_TIMEOUT, DEFAULT_CONNECT_TIMEOUT_MS);
+        session.setConfigProperty(ConfigurationProperties.REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT_MS);
+
+        Artifact requestedArtifact = new DefaultArtifact(
+                coordinate.groupId(),
+                coordinate.artifactId(),
+                coordinate.classifier(),
+                coordinate.extension(),
+                coordinate.version()
+        );
+        ArtifactRequest request = new ArtifactRequest(requestedArtifact, remoteRepositories, null);
+
+        try {
+            ArtifactResult result = repositorySystem.resolveArtifact(session, request);
+            if (result == null || !result.isResolved() || result.getArtifact() == null
+                    || result.getArtifact().getFile() == null) {
+                return ArtifactResolutionResult.failed(
+                        coordinate,
+                        ArtifactResolutionFailureCategory.NOT_FOUND,
+                        "Artifact " + coordinate.coordinates() + " could not be resolved."
+                );
+            }
+
+            Artifact resolved = result.getArtifact();
+            if (!coordinate.groupId().equals(resolved.getGroupId())
+                    || !coordinate.artifactId().equals(resolved.getArtifactId())
+                    || !coordinate.version().equals(resolved.getVersion())) {
+                return ArtifactResolutionResult.failed(
+                        coordinate,
+                        ArtifactResolutionFailureCategory.VERSION_MISMATCH,
+                        "Resolved artifact coordinates " + resolved + " do not match requested "
+                                + coordinate.coordinates() + "; substitution is forbidden."
+                );
+            }
+
+            java.nio.file.Path resolvedPath = resolved.getFile().toPath().toAbsolutePath().normalize();
+            ArtifactResolutionFailureCategory validationErr = validateResolvedFile(resolvedPath, ext);
+            if (validationErr != ArtifactResolutionFailureCategory.NONE) {
+                return ArtifactResolutionResult.failed(
+                        coordinate,
+                        validationErr,
+                        "Downloaded artifact failed validation (" + validationErr + "): "
+                                + coordinate.coordinates()
+                );
+            }
+
+            return ArtifactResolutionResult.resolvedRemote(coordinate, resolvedPath);
+        } catch (ArtifactResolutionException e) {
+            ArtifactResolutionFailureCategory category = classifyResolutionFailure(e);
+            String safeMessage = sanitizeMessage(rootCauseMessage(e));
+            return ArtifactResolutionResult.failed(coordinate, category, safeMessage);
+        } catch (RuntimeException e) {
+            return ArtifactResolutionResult.failed(
+                    coordinate,
+                    ArtifactResolutionFailureCategory.UNKNOWN,
+                    sanitizeMessage(e.getMessage())
+            );
+        }
+    }
+
+    private java.nio.file.Path localArtifactPath(java.nio.file.Path localRepoRoot, ArtifactCoordinate coord) {
+        String fileName = coord.classifier().isEmpty()
+                ? coord.artifactId() + "-" + coord.version() + "." + coord.extension()
+                : coord.artifactId() + "-" + coord.version() + "-" + coord.classifier() + "." + coord.extension();
+        return localRepoRoot
+                .resolve(coord.groupId().replace('.', '/'))
+                .resolve(coord.artifactId())
+                .resolve(coord.version())
+                .resolve(fileName)
+                .toAbsolutePath()
+                .normalize();
+    }
+
+    private ArtifactResolutionFailureCategory validateResolvedFile(java.nio.file.Path path, String ext) {
+        if (!java.nio.file.Files.isRegularFile(path)) {
+            return ArtifactResolutionFailureCategory.INVALID_ARTIFACT;
+        }
+        try {
+            if (java.nio.file.Files.size(path) <= 0) {
+                return ArtifactResolutionFailureCategory.CORRUPTED_JAR;
+            }
+        } catch (java.io.IOException e) {
+            return ArtifactResolutionFailureCategory.INVALID_ARTIFACT;
+        }
+        if ("jar".equals(ext) || "war".equals(ext) || "zip".equals(ext)) {
+            try (java.util.jar.JarFile ignored = new java.util.jar.JarFile(path.toFile())) {
+                return ArtifactResolutionFailureCategory.NONE;
+            } catch (java.io.IOException e) {
+                return ArtifactResolutionFailureCategory.CORRUPTED_JAR;
+            }
+        }
+        return ArtifactResolutionFailureCategory.NONE;
+    }
+
+    private ArtifactResolutionFailureCategory classifyResolutionFailure(ArtifactResolutionException e) {
+        Throwable cursor = e;
+        boolean sawNotFound = false;
+        while (cursor != null) {
+            if (cursor instanceof ArtifactNotFoundException) {
+                sawNotFound = true;
+            }
+            if (cursor instanceof java.net.SocketTimeoutException
+                    || cursor instanceof java.util.concurrent.TimeoutException) {
+                return ArtifactResolutionFailureCategory.TIMEOUT;
+            }
+            if (cursor instanceof java.net.UnknownHostException
+                    || cursor instanceof java.net.ConnectException
+                    || cursor instanceof java.net.NoRouteToHostException) {
+                return ArtifactResolutionFailureCategory.NETWORK_UNAVAILABLE;
+            }
+            if (cursor instanceof ArtifactTransferException) {
+                String msg = cursor.getMessage() == null ? "" : cursor.getMessage().toLowerCase(java.util.Locale.ROOT);
+                if (msg.contains("401") || msg.contains("403") || msg.contains("unauthorized")
+                        || msg.contains("forbidden") || msg.contains("authentication")) {
+                    return ArtifactResolutionFailureCategory.AUTHENTICATION_FAILED;
+                }
+                if (msg.contains("500") || msg.contains("502") || msg.contains("503") || msg.contains("504")) {
+                    return ArtifactResolutionFailureCategory.REPOSITORY_UNAVAILABLE;
+                }
+                if (msg.contains("timeout") || msg.contains("timed out")) {
+                    return ArtifactResolutionFailureCategory.TIMEOUT;
+                }
+            }
+            String msg = cursor.getMessage() == null ? "" : cursor.getMessage().toLowerCase(java.util.Locale.ROOT);
+            if (msg.contains("401") || msg.contains("403") || msg.contains("unauthorized") || msg.contains("forbidden")) {
+                return ArtifactResolutionFailureCategory.AUTHENTICATION_FAILED;
+            }
+            if (msg.contains("timed out") || msg.contains("timeout")) {
+                return ArtifactResolutionFailureCategory.TIMEOUT;
+            }
+            cursor = cursor.getCause();
+        }
+        if (sawNotFound) {
+            return ArtifactResolutionFailureCategory.NOT_FOUND;
+        }
+        return ArtifactResolutionFailureCategory.UNKNOWN;
+    }
+
+    private String rootCauseMessage(Throwable t) {
+        if (t == null) {
+            return "Unknown resolution error";
+        }
+        if (t.getMessage() != null && !t.getMessage().isBlank()) {
+            return t.getMessage();
+        }
+        Throwable cause = t.getCause();
+        return cause != null && cause.getMessage() != null ? cause.getMessage() : "Unknown resolution error";
     }
 
     private DefaultRepositorySystemSession createSession(
@@ -560,7 +792,8 @@ public class MavenDependencyGraphResolver {
         if (message == null || message.isBlank()) {
             return "Unknown resolution error";
         }
-        return CREDENTIAL_URL_PATTERN.matcher(message).replaceAll("$1***:***@");
+        String redacted = CREDENTIAL_URL_PATTERN.matcher(message).replaceAll("$1***:***@");
+        return BEARER_PATTERN.matcher(redacted).replaceAll("$1***");
     }
 
     private static final class MutableNode {

@@ -36,6 +36,14 @@ Each factor computes `contribution = min(cap, count * unitWeight)`. Total raw sc
 
 `TIMED_OUT`, `INFRASTRUCTURE_FAILED`, and `CANCELLED` add **0** incompatibility points and are recorded under `unverifiedAreas`.
 
+### Structural API Compatibility Weights (optional, when `ApiCompatibilityAnalysisResult` is supplied)
+| Factor | Unit Weight | Cap | Minimum Category |
+|---|---|---|---|
+| `API_CONFIRMED_BREAKING_CHANGE` | 30 | 60 | `HIGH` |
+| `API_POTENTIAL_BREAKING_CHANGE` | 12 | 24 | — |
+
+`UNRESOLVED` and `INSUFFICIENT_EVIDENCE` API findings add **0** incompatibility points and are recorded under `unverifiedAreas` (`INSUFFICIENT_EVIDENCE` downgrades `HIGH` confidence to `MEDIUM`). See [SOURCE_AND_API_ANALYSIS.md](SOURCE_AND_API_ANALYSIS.md) for details.
+
 ## Risk Categories & Thresholds
 
 - `LOW`: score `0..19` (with sufficient evidence)

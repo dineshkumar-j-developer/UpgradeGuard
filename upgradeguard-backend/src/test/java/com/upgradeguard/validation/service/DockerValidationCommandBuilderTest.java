@@ -41,8 +41,15 @@ class DockerValidationCommandBuilderTest {
         assertTrue(cmd.contains("65534:65534"));
         assertTrue(cmd.contains("--cap-drop=ALL"));
         assertTrue(cmd.contains("--security-opt=no-new-privileges"));
+        assertTrue(cmd.contains("--read-only"));
+        assertTrue(cmd.contains("--tmpfs"));
+        assertTrue(cmd.contains("/tmp:rw,noexec,nosuid,size=256m"));
+        assertTrue(cmd.contains("--ipc=none"));
+        assertTrue(cmd.contains("--label"));
+        assertTrue(cmd.contains("com.upgradeguard.managed=true"));
         assertTrue(cmd.contains("--cpus=1.5"));
         assertTrue(cmd.contains("--memory=512m"));
+        assertTrue(cmd.contains("--memory-swap=512m"));
         assertTrue(cmd.contains("--pids-limit=128"));
         assertTrue(cmd.contains("--network=none"));
         assertFalse(joined.contains("docker.sock"));
@@ -66,6 +73,22 @@ class DockerValidationCommandBuilderTest {
         assertThrows(IllegalArgumentException.class, () -> builder.buildMavenCommandLine(
                 false, false, Set.of(), Set.of(), Map.of("x", "a;cat /etc/passwd"),
                 List.of(ValidationStage.COMPILE)
+        ));
+    }
+
+    @Test
+    void shouldRejectDockerSocketAndUnsafeHostMounts() {
+        assertThrows(IllegalArgumentException.class, () -> builder.validateSafeMountPath(
+                Path.of("/var/run/docker.sock"), "localRepo"
+        ));
+        assertThrows(IllegalArgumentException.class, () -> builder.validateSafeMountPath(
+                Path.of("/etc"), "snapshot"
+        ));
+        assertThrows(IllegalArgumentException.class, () -> builder.validateSafeMountPath(
+                Path.of("/"), "workspace"
+        ));
+        assertThrows(IllegalArgumentException.class, () -> builder.validateSafeMountPath(
+                Path.of("/var/run/containerd.sock"), "localRepo"
         ));
     }
 }

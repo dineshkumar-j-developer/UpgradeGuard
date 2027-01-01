@@ -12,9 +12,10 @@ import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
- * Request contract for {@code POST /api/validation/run}.
+ * Request contract for {@code POST /api/validation/run} and {@code POST /api/analysis/run}.
  */
 public record ValidationRequest(
         @Size(max = 2048, message = "repositoryUrl cannot exceed 2048 characters")
@@ -50,6 +51,33 @@ public record ValidationRequest(
         List<ValidationStage> stages,
 
         @Valid
-        ValidationResourceLimits limits
+        ValidationResourceLimits limits,
+
+        UUID snapshotId,
+
+        UUID upgradedSnapshotId
 ) {
+    public ValidationRequest(
+            String repositoryUrl,
+            List<BuildFileInput> buildFiles,
+            List<UpgradeProposalInput> upgrades,
+            List<String> jdkVersions,
+            List<OperatingSystemInput> operatingSystems,
+            Map<String, String> userProperties,
+            Set<String> explicitlyActiveProfiles,
+            Set<String> explicitlyInactiveProfiles,
+            String projectDirectory,
+            Boolean offline,
+            String localRepositoryPath,
+            Integer maxContexts,
+            List<ValidationStage> stages,
+            ValidationResourceLimits limits
+    ) {
+        this(
+                repositoryUrl, buildFiles, upgrades, jdkVersions, operatingSystems,
+                userProperties, explicitlyActiveProfiles, explicitlyInactiveProfiles,
+                projectDirectory, offline, localRepositoryPath, maxContexts,
+                stages, limits, null, null
+        );
+    }
 }

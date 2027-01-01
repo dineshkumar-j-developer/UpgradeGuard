@@ -24,6 +24,11 @@ public class DockerValidationCommandBuilder {
     private static final Pattern SAFE_PROP_KEY = Pattern.compile("[A-Za-z0-9._-]+");
     private static final Pattern SAFE_PROP_VALUE = Pattern.compile("[A-Za-z0-9._:/+@=-]*");
     private static final Pattern SAFE_RESOURCE = Pattern.compile("[0-9]+(\\.[0-9]+)?[bkmgBKMG]?");
+    private static final Set<String> FORBIDDEN_MOUNT_SUBSTRINGS = Set.of(
+            "docker.sock",
+            "podman.sock",
+            "containerd.sock"
+    );
 
     public String selectImageForJdk(String jdkVersion) {
         if (jdkVersion == null || jdkVersion.isBlank()) {
@@ -54,6 +59,11 @@ public class DockerValidationCommandBuilder {
         validateSafeToken(containerName, "containerName");
         validateResource(limits.cpus(), "cpus");
         validateResource(limits.memory(), "memory");
+        validateSafeMountPath(readOnlySnapshotDir, "readOnlySnapshotDir");
+        validateSafeMountPath(writableWorkDir, "writableWorkDir");
+        if (optionalLocalRepoDir != null) {
+            validateSafeMountPath(optionalLocalRepoDir, "optionalLocalRepoDir");
+        }
 
         String networkMode = Boolean.TRUE.equals(limits.allowNetwork()) ? "bridge" : "none";
         String image = selectImageForJdk(jdkVersion);
@@ -64,14 +74,22 @@ public class DockerValidationCommandBuilder {
         cmd.add("--rm");
         cmd.add("--name");
         cmd.add(containerName);
-        // Security hardening: non-root, no privileged mode, no new privileges, dropped caps.
+        // Ownership/orphan-cleanup labels.
+        cmd.add("--label");
+        cmd.add("com.upgradeguard.managed=true");
+        // Security hardening: non-root, no privileged mode, no new privileges, dropped caps, read-only rootfs.
         cmd.add("--user");
         cmd.add("65534:65534");
         cmd.add("--cap-drop=ALL");
         cmd.add("--security-opt=no-new-privileges");
-        // Resource limits.
+        cmd.add("--read-only");
+        cmd.add("--tmpfs");
+        cmd.add("/tmp:rw,noexec,nosuid,size=256m");
+        cmd.add("--ipc=none");
+        // Resource limits (pin memory-swap to memory to prevent swap bypass).
         cmd.add("--cpus=" + limits.cpus());
         cmd.add("--memory=" + limits.memory());
+        cmd.add("--memory-swap=" + limits.memory());
         cmd.add("--pids-limit=" + limits.pidsLimit());
         // Controlled network access (never host networking).
         cmd.add("--network=" + networkMode);
@@ -189,6 +207,32 @@ public class DockerValidationCommandBuilder {
     private void validateResource(String value, String fieldName) {
         if (value == null || value.isBlank() || !SAFE_RESOURCE.matcher(value).matches()) {
             throw new IllegalArgumentException("Invalid resource limit for " + fieldName + ": " + value);
+        }
+    }
+
+    public void validateSafeMountPath(Path path, String fieldName) {
+        if (path == null) {
+            throw new IllegalArgumentException("Mount path must not be null: " + fieldName);
+        }
+        String normalized = path.toAbsolutePath().normalize().toString();
+        String lower = normalized.toLowerCase(java.util.Locale.ROOT).replace('\\', '/');
+        for (String forbidden : FORBIDDEN_MOUNT_SUBSTRINGS) {
+            if (lower.contains(forbidden)) {
+                throw new IllegalArgumentException(
+                        "Refusing unsafe container mount (" + forbidden + ") for " + fieldName
+                );
+            }
+        }
+        // Strip Windows drive letter (e.g. "c:/etc" -> "/etc") so root checks work cross-platform.
+        String rootRelative = lower.matches("^[a-z]:/.*") ? lower.substring(2) : lower;
+        if ("/".equals(rootRelative) || "/etc".equals(rootRelative) || rootRelative.startsWith("/etc/")
+                || "/proc".equals(rootRelative) || rootRelative.startsWith("/proc/")
+                || "/sys".equals(rootRelative) || rootRelative.startsWith("/sys/")
+                || "/root".equals(rootRelative) || rootRelative.startsWith("/root/")
+                || "/var/run".equals(rootRelative) || rootRelative.startsWith("/var/run/")) {
+            throw new IllegalArgumentException(
+                    "Refusing unsafe host directory mount for " + fieldName + ": " + normalized
+            );
         }
     }
 }

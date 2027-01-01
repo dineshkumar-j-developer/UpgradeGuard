@@ -1,6 +1,7 @@
 package com.upgradeguard.impact.risk.service;
 
 import com.upgradeguard.dependency.dto.DiagnosticResponse;
+import com.upgradeguard.impact.analyzer.dto.ApiCompatibilityAnalysisResult;
 import com.upgradeguard.impact.comparison.dto.ContextComparisonResponse;
 import com.upgradeguard.impact.comparison.dto.DependencyChangeResponse;
 import com.upgradeguard.impact.comparison.dto.DependencyChangeType;
@@ -53,10 +54,23 @@ public class UpgradeRiskAssessor {
     static final int W_COMPILE_FAILURE = 65;
     static final int W_TEST_FAILURE = 50;
 
+    // API compatibility weights (explainable, deterministic; UNRESOLVED/INSUFFICIENT add 0 points).
+    static final int W_API_CONFIRMED_BREAKING = 30, CAP_API_CONFIRMED_BREAKING = 60;
+    static final int W_API_POTENTIAL_BREAKING = 12, CAP_API_POTENTIAL_BREAKING = 24;
+
     public UpgradeRiskAssessment assess(
             GraphComparisonResponse comparison,
             ImpactSignatureResponse signatureResponse,
             ValidationResponse validationResponse
+    ) {
+        return assess(comparison, signatureResponse, validationResponse, null);
+    }
+
+    public UpgradeRiskAssessment assess(
+            GraphComparisonResponse comparison,
+            ImpactSignatureResponse signatureResponse,
+            ValidationResponse validationResponse,
+            ApiCompatibilityAnalysisResult apiResult
     ) {
         if (comparison == null) {
             throw new IllegalArgumentException("Graph comparison response is required.");
@@ -95,8 +109,11 @@ public class UpgradeRiskAssessor {
         if (validationResponse != null) {
             diagnostics.addAll(validationResponse.diagnostics());
         }
+        if (apiResult != null) {
+            diagnostics.addAll(apiResult.diagnostics());
+        }
 
-        return aggregateProject(comparison, contextAssessments, diagnostics);
+        return aggregateProject(comparison, contextAssessments, diagnostics, apiResult);
     }
 
     private ContextRiskAssessment assessContext(
@@ -371,7 +388,8 @@ public class UpgradeRiskAssessor {
     private UpgradeRiskAssessment aggregateProject(
             GraphComparisonResponse comparison,
             List<ContextRiskAssessment> contextAssessments,
-            List<DiagnosticResponse> diagnostics
+            List<DiagnosticResponse> diagnostics,
+            ApiCompatibilityAnalysisResult apiResult
     ) {
         if (contextAssessments.isEmpty()) {
             return new UpgradeRiskAssessment(
@@ -447,12 +465,88 @@ public class UpgradeRiskAssessor {
                 .min(Comparator.comparingInt(UpgradeRiskAssessor::confidenceRank))
                 .orElse(ConfidenceLevel.LOW);
 
+        // Incorporate API compatibility findings transparently without letting UNRESOLVED/INSUFFICIENT inflate score.
+        if (apiResult != null) {
+            if (apiResult.confirmedBreakingCount() > 0) {
+                int contribution = Math.min(CAP_API_CONFIRMED_BREAKING,
+                        apiResult.confirmedBreakingCount() * W_API_CONFIRMED_BREAKING);
+                String desc = apiResult.confirmedBreakingCount()
+                        + " confirmed API-breaking change(s) detected against application source code (weight "
+                        + W_API_CONFIRMED_BREAKING + ", cap " + CAP_API_CONFIRMED_BREAKING + " -> +" + contribution + ").";
+                allFactors.add(new RiskScoreFactor(
+                        "API_CONFIRMED_BREAKING_CHANGE",
+                        apiResult.confirmedBreakingCount(),
+                        W_API_CONFIRMED_BREAKING,
+                        CAP_API_CONFIRMED_BREAKING,
+                        contribution,
+                        desc
+                ));
+                negative.add(desc);
+                int base = overallScore == null ? 0 : overallScore;
+                overallScore = Math.min(100, base + contribution);
+                RiskCategory fromScore = scoreToCategory(overallScore);
+                if (severityRank(fromScore) >= severityRank(RiskCategory.HIGH)) {
+                    overallCategory = fromScore;
+                } else if (severityRank(overallCategory) < severityRank(RiskCategory.HIGH)) {
+                    overallCategory = RiskCategory.HIGH;
+                }
+            }
+            if (apiResult.potentialBreakingCount() > 0) {
+                int contribution = Math.min(CAP_API_POTENTIAL_BREAKING,
+                        apiResult.potentialBreakingCount() * W_API_POTENTIAL_BREAKING);
+                String desc = apiResult.potentialBreakingCount()
+                        + " potential API-breaking change(s) detected (external superclass/interface could not be ruled out; weight "
+                        + W_API_POTENTIAL_BREAKING + ", cap " + CAP_API_POTENTIAL_BREAKING + " -> +" + contribution + ").";
+                allFactors.add(new RiskScoreFactor(
+                        "API_POTENTIAL_BREAKING_CHANGE",
+                        apiResult.potentialBreakingCount(),
+                        W_API_POTENTIAL_BREAKING,
+                        CAP_API_POTENTIAL_BREAKING,
+                        contribution,
+                        desc
+                ));
+                negative.add(desc);
+                if (overallScore != null) {
+                    overallScore = Math.min(100, overallScore + contribution);
+                    RiskCategory fromScore = scoreToCategory(overallScore);
+                    if (severityRank(fromScore) > severityRank(overallCategory)) {
+                        overallCategory = fromScore;
+                    }
+                }
+            }
+            if (apiResult.unresolvedCount() > 0) {
+                unverified.add(apiResult.unresolvedCount()
+                        + " unresolved source API reference(s) recorded (not scored as breaking changes).");
+            }
+            if (apiResult.insufficientEvidenceCount() > 0) {
+                unverified.add(apiResult.insufficientEvidenceCount()
+                        + " dependency API comparison(s) had insufficient artifact metadata (not scored as compatible).");
+                if (overallConfidence == ConfidenceLevel.HIGH) {
+                    overallConfidence = ConfidenceLevel.MEDIUM;
+                }
+            }
+            if (apiResult.compatibleCount() > 0) {
+                positive.add(apiResult.compatibleCount()
+                        + " referenced dependency API element(s) verified compatible across original and upgraded JAR metadata.");
+            }
+        }
+
         String explanation = "Project-level risk is " + overallCategory
                 + (overallScore != null ? " (score=" + overallScore + "/100)" : " (score unavailable)")
                 + " with " + overallConfidence + " confidence across " + contextAssessments.size()
                 + " build context(s) (" + validatedContexts + " conclusively validated, "
                 + unverifiedContexts + " unverified/inconclusive, "
                 + highOrCritical + " high/critical).";
+        if (apiResult != null && (apiResult.confirmedBreakingCount() > 0
+                || apiResult.potentialBreakingCount() > 0
+                || apiResult.insufficientEvidenceCount() > 0
+                || apiResult.unresolvedCount() > 0)) {
+            explanation += " API compatibility: confirmedBreaking=" + apiResult.confirmedBreakingCount()
+                    + ", potentialBreaking=" + apiResult.potentialBreakingCount()
+                    + ", compatible=" + apiResult.compatibleCount()
+                    + ", unresolved=" + apiResult.unresolvedCount()
+                    + ", insufficientEvidence=" + apiResult.insufficientEvidenceCount() + ".";
+        }
 
         return new UpgradeRiskAssessment(
                 comparison.project(),

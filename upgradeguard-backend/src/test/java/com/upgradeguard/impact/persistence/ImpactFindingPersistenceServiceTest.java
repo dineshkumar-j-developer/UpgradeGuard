@@ -230,6 +230,82 @@ class ImpactFindingPersistenceServiceTest {
         assertEquals(obsoleteExisting.getId(), deleted.get(0).getId());
     }
 
+    @Test
+    void shouldPersistApiCompatibilityAndSourceUsageFindingsWithoutDuplicates() {
+        UUID ownerId = UUID.randomUUID();
+        UUID repoId = UUID.randomUUID();
+        DependencySnapshotEntity snapshot = new DependencySnapshotEntity(
+                repoId, ownerId, null, "sha-api", "jdk21", "COMPLETED", true, "[]"
+        );
+        when(snapshotRepository.findByIdAndOwnerUserId(snapshot.getId(), ownerId))
+                .thenReturn(Optional.of(snapshot));
+        when(findingRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+
+        com.upgradeguard.impact.analyzer.dto.ApiCompatibilityFinding breaking =
+                new com.upgradeguard.impact.analyzer.dto.ApiCompatibilityFinding(
+                        "api-1111",
+                        com.upgradeguard.impact.analyzer.dto.ApiFindingType.METHOD_REMOVED,
+                        "com.example", "lib", "1.0", "2.0",
+                        "com.example.Client", "oldMethod(1 args)",
+                        "src/main/java/App.java", 12,
+                        com.upgradeguard.impact.analyzer.dto.CompatibilityStatus.CONFIRMED_BREAKING_CHANGE,
+                        ConfidenceLevel.HIGH,
+                        "Method removed",
+                        List.of("hierarchyComplete=true"),
+                        "c".repeat(64)
+                );
+        com.upgradeguard.impact.analyzer.dto.ApiCompatibilityFinding unresolved =
+                new com.upgradeguard.impact.analyzer.dto.ApiCompatibilityFinding(
+                        "api-2222",
+                        com.upgradeguard.impact.analyzer.dto.ApiFindingType.UNRESOLVED_REFERENCE,
+                        "com.example", "lib", "1.0", "2.0",
+                        "com.example.*", null,
+                        "src/main/java/App.java", 3,
+                        com.upgradeguard.impact.analyzer.dto.CompatibilityStatus.UNRESOLVED,
+                        ConfidenceLevel.LOW,
+                        "Wildcard import unresolved",
+                        List.of(),
+                        "d".repeat(64)
+                );
+        com.upgradeguard.impact.analyzer.dto.ApiCompatibilityFinding insufficient =
+                new com.upgradeguard.impact.analyzer.dto.ApiCompatibilityFinding(
+                        "api-3333",
+                        com.upgradeguard.impact.analyzer.dto.ApiFindingType.INSUFFICIENT_METADATA,
+                        "com.other", "missing", "1.0", "2.0",
+                        null, null, null, null,
+                        com.upgradeguard.impact.analyzer.dto.CompatibilityStatus.INSUFFICIENT_EVIDENCE,
+                        ConfidenceLevel.UNKNOWN,
+                        "JAR missing",
+                        List.of(),
+                        "e".repeat(64)
+                );
+
+        com.upgradeguard.impact.analyzer.dto.ApiCompatibilityAnalysisResult apiResult =
+                new com.upgradeguard.impact.analyzer.dto.ApiCompatibilityAnalysisResult(
+                        "PARTIAL", 2, 1,
+                        List.of(breaking, breaking, unresolved, insufficient), // duplicate included intentionally
+                        1, 0, 0, 1, 1, List.of()
+                );
+
+        ImpactFindingPersistenceService service = new ImpactFindingPersistenceService(
+                snapshotRepository, findingRepository, signatureGenerator, objectMapper
+        );
+        var saved = service.persistApiCompatibilityFindings(
+                ownerId, snapshot.getId(), "jdk21", "pom.xml", "FULL", apiResult
+        );
+
+        assertEquals(3, saved.size());
+        assertTrue(saved.stream().anyMatch(f -> "API_COMPATIBILITY".equals(f.dimension())
+                && "METHOD_REMOVED".equals(f.findingCode())
+                && "CRITICAL".equals(f.riskCategory())));
+        assertTrue(saved.stream().anyMatch(f -> "SOURCE_USAGE".equals(f.dimension())
+                && "UNRESOLVED_REFERENCE".equals(f.findingCode())
+                && "INSUFFICIENT_EVIDENCE".equals(f.riskCategory())));
+        assertTrue(saved.stream().anyMatch(f -> "INSUFFICIENT_METADATA".equals(f.findingCode())
+                && "UNKNOWN".equals(f.confidenceLevel())
+                && "INSUFFICIENT_EVIDENCE".equals(f.riskCategory())));
+    }
+
     private static ContextComparisonResponse contextComparison(
             String confidence,
             List<DependencyChangeResponse> changes,

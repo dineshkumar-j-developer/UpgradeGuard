@@ -13,6 +13,8 @@ public interface AnalysisRunRepository
 
     Optional<AnalysisRunEntity> findByAnalysisId(String analysisId);
 
+    Optional<AnalysisRunEntity> findByAnalysisIdAndOwnerUserId(String analysisId, UUID ownerUserId);
+
     boolean existsByAnalysisId(String analysisId);
 
     void deleteByAnalysisId(String analysisId);

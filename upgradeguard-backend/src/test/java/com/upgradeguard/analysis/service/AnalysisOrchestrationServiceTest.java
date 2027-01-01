@@ -197,6 +197,132 @@ class AnalysisOrchestrationServiceTest {
                 .anyMatch(u -> u.contains("UNAVAILABLE")));
     }
 
+    @Test
+    void shouldRunSourceAndApiCompatibilityAnalysisInEndToEndPipeline() throws Exception {
+        javax.tools.JavaCompiler compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+        if (compiler == null) {
+            return;
+        }
+        installCompiledLibJar("com.test", "apilib", "1.0",
+                "com/test/Greeter.java",
+                "package com.test; public class Greeter { public Greeter() {} public String greet() { return \"hi\"; } }");
+        installCompiledLibJar("com.test", "apilib", "2.0",
+                "com/test/Greeter.java",
+                "package com.test; public class Greeter { public Greeter() {} public String hello() { return \"hi\"; } }");
+
+        Path projectDir = localRepo.resolve("sample-app");
+        Path srcDir = projectDir.resolve("src/main/java/com/app");
+        Files.createDirectories(srcDir);
+        Files.writeString(srcDir.resolve("Main.java"), """
+                package com.app;
+                import com.test.Greeter;
+                public class Main {
+                    public String run() {
+                        Greeter g = new Greeter();
+                        return g.greet();
+                    }
+                }
+                """);
+
+        String pom = """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                    <modelVersion>4.0.0</modelVersion>
+                    <groupId>com.test</groupId>
+                    <artifactId>app</artifactId>
+                    <version>1.0</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.test</groupId>
+                            <artifactId>apilib</artifactId>
+                            <version>1.0</version>
+                        </dependency>
+                    </dependencies>
+                </project>
+                """;
+
+        AnalysisResponse response = createServiceWithApiAnalyzers(passingExecutor()).runAnalysis(new ValidationRequest(
+                null,
+                List.of(new BuildFileInput("pom.xml", pom)),
+                List.of(new UpgradeProposalInput("com.test", "apilib", "2.0", null, null, null, null)),
+                null, null, null, null, null,
+                projectDir.toString(),
+                true, localRepo.toString(), 5,
+                null, null
+        ));
+
+        assertNotNull(response.apiCompatibility());
+        assertEquals(1, response.apiCompatibility().confirmedBreakingCount());
+        assertTrue(response.stageExecutions().stream().anyMatch(s -> "SOURCE_AND_API_ANALYSIS".equals(s.stage())));
+        assertEquals(RiskCategory.HIGH, response.riskAssessment().riskCategory());
+        assertTrue(response.riskAssessment().explanation().contains("confirmedBreaking=1"));
+    }
+
+    private AnalysisOrchestrationService createServiceWithApiAnalyzers(ContainerCommandExecutor executor) {
+        MavenProfileDiscovery profileDiscovery = new MavenProfileDiscovery();
+        MavenProfileActivationEvaluator activationEvaluator = new MavenProfileActivationEvaluator();
+        MavenBuildContextGenerator contextGenerator = new MavenBuildContextGenerator(activationEvaluator);
+        MavenEffectiveModelBuilder modelBuilder = new MavenEffectiveModelBuilder(profileDiscovery, activationEvaluator);
+        MavenDependencyGraphResolver graphResolver = new MavenDependencyGraphResolver();
+        ContextDependencyGraphService graphService = new ContextDependencyGraphService(
+                profileDiscovery, contextGenerator, modelBuilder, graphResolver
+        );
+        DependencyContextGraphApiService apiService = new DependencyContextGraphApiService(
+                null, null, profileDiscovery, activationEvaluator, contextGenerator, graphService
+        );
+        MavenPomVersionUpdater updater = new MavenPomVersionUpdater(modelBuilder);
+        UpgradeSimulationService simulationService = new UpgradeSimulationService(null, null, apiService, updater);
+        GraphComparisonService comparisonService = new GraphComparisonService(simulationService, new DependencyGraphComparator());
+        ImpactSignatureService signatureService = new ImpactSignatureService(comparisonService, new ImpactSignatureGenerator());
+        ContextReductionService reductionService = new ContextReductionService(signatureService, new BuildContextReducer());
+        DockerMavenValidationRunner runner = new DockerMavenValidationRunner(
+                executor, new DockerValidationCommandBuilder(), new ValidationResultClassifier()
+        );
+        return new AnalysisOrchestrationService(
+                null, null, apiService, updater, comparisonService,
+                signatureService, reductionService, runner, new UpgradeRiskAssessor(),
+                null,
+                new com.upgradeguard.impact.analyzer.SourceCodeAnalyzer(),
+                new com.upgradeguard.impact.analyzer.ApiUsageAnalyzer(
+                        new com.upgradeguard.impact.analyzer.JarApiMetadataExtractor())
+        );
+    }
+
+    private void installCompiledLibJar(
+            String groupId,
+            String artifactId,
+            String version,
+            String relJavaPath,
+            String source
+    ) throws IOException {
+        installSimplePom(groupId, artifactId, version);
+        Path work = localRepo.resolve("tmp-" + artifactId + "-" + version);
+        Path srcFile = work.resolve("src").resolve(relJavaPath);
+        Path classesDir = work.resolve("classes");
+        Files.createDirectories(srcFile.getParent());
+        Files.createDirectories(classesDir);
+        Files.writeString(srcFile, source);
+
+        int exit = javax.tools.ToolProvider.getSystemJavaCompiler()
+                .run(null, null, null, "-d", classesDir.toString(), srcFile.toString());
+        assertEquals(0, exit);
+
+        Path jarPath = localRepo.resolve(groupId.replace('.', '/')).resolve(artifactId).resolve(version)
+                .resolve(artifactId + "-" + version + ".jar");
+        try (java.io.OutputStream fos = Files.newOutputStream(jarPath);
+             java.util.jar.JarOutputStream jos = new java.util.jar.JarOutputStream(fos)) {
+            Files.walk(classesDir).filter(Files::isRegularFile).forEach(p -> {
+                try {
+                    String entry = classesDir.relativize(p).toString().replace('\\', '/');
+                    jos.putNextEntry(new java.util.jar.JarEntry(entry));
+                    jos.write(Files.readAllBytes(p));
+                    jos.closeEntry();
+                } catch (IOException e) {
+                    throw new RuntimeException(e);
+                }
+            });
+        }
+    }
+
     private ContainerCommandExecutor passingExecutor() {
         return new ContainerCommandExecutor() {
             @Override public boolean isDockerAvailable() { return true; }
