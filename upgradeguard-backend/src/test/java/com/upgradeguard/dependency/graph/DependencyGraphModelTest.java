@@ -5,6 +5,7 @@ import com.upgradeguard.dependency.discovery.GeneratedBuildContext;
 import com.upgradeguard.dependency.discovery.MavenBuildContext;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -157,5 +158,68 @@ class DependencyGraphModelTest {
         ContextDependencyGraph duplicateModules = new ContextDependencyGraph(ctx, List.of(modA, modA), List.of(), true);
         assertTrue(DependencyGraphValidator.validate(duplicateModules).stream()
                 .anyMatch(e -> e.contains("Duplicate module graph")));
+    }
+
+    @Test
+    void shouldHandleNullElementsInModuleAndContextGraphsWithoutCrashing() {
+        ArtifactCoordinate coord = new ArtifactCoordinate("com.example", "safe", "jar", "", "1.0.0");
+        DependencyGraphNode validNode = new DependencyGraphNode(coord.coordinates(), coord, "compile", false, 1, true, List.of(), null);
+
+        ModuleDependencyGraph withNulls = new ModuleDependencyGraph(
+                "pom.xml",
+                "com.example:app:1.0.0",
+                Arrays.asList(validNode, null),
+                Arrays.asList(null, new DependencyGraphEdge("com.example:app:1.0.0", coord.coordinates(), "compile", false, List.of(), "1.0.0", false)),
+                Arrays.asList((VersionConflict) null),
+                Arrays.asList((UnresolvedArtifact) null),
+                Arrays.asList((DiscoveryDiagnostic) null),
+                true
+        );
+
+        assertNull(withNulls.nodes().get(0));
+        assertEquals(validNode, withNulls.nodes().get(1));
+        assertEquals(0, ModuleDependencyGraph.NODE_ORDER.compare(null, null));
+        assertTrue(ModuleDependencyGraph.NODE_ORDER.compare(null, validNode) < 0);
+        assertTrue(ModuleDependencyGraph.NODE_ORDER.compare(validNode, null) > 0);
+
+        List<String> errors = DependencyGraphValidator.validate(withNulls);
+        assertTrue(errors.stream().anyMatch(e -> e.contains("null node")));
+        assertTrue(errors.stream().anyMatch(e -> e.contains("null edge")));
+    }
+
+    @Test
+    void shouldKeepStableIdContractConsistentAcrossConstructorStableIdAndValidator() {
+        ArtifactCoordinate validCoord = new ArtifactCoordinate("com.example", "lib", "jar", "", "1.2.3");
+        DependencyGraphNode normalized = new DependencyGraphNode("   ", validCoord, "compile", false, 1, true, List.of(), null);
+        assertEquals(validCoord.coordinates(), normalized.id());
+        assertEquals(validCoord.coordinates(), normalized.stableId());
+
+        ModuleDependencyGraph validGraph = new ModuleDependencyGraph(
+                "pom.xml",
+                "com.example:app:1.0.0",
+                List.of(normalized),
+                List.of(new DependencyGraphEdge("com.example:app:1.0.0", validCoord.coordinates(), "compile", false, List.of(), "1.2.3", false)),
+                List.of(),
+                List.of(),
+                List.of(),
+                true
+        );
+        assertTrue(DependencyGraphValidator.validate(validGraph).isEmpty());
+
+        DependencyGraphNode missingAll = new DependencyGraphNode("", null, "compile", false, 1, true, List.of(), null);
+        assertEquals("", missingAll.id());
+        assertEquals("", missingAll.stableId());
+        ModuleDependencyGraph invalidGraph = new ModuleDependencyGraph(
+                "pom.xml",
+                "com.example:app:1.0.0",
+                List.of(missingAll),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                false
+        );
+        List<String> errors = DependencyGraphValidator.validate(invalidGraph);
+        assertTrue(errors.stream().anyMatch(e -> e.contains("Node ID must not be blank")));
     }
 }

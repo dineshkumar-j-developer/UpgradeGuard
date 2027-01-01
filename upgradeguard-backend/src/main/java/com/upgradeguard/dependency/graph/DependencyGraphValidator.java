@@ -47,8 +47,8 @@ public final class DependencyGraphValidator {
             if (node.depth() < 0) {
                 errors.add("Node '" + node.id() + "' has negative depth: " + node.depth());
             }
-            if (!nodeIds.add(node.id())) {
-                errors.add("Duplicate node ID detected: '" + node.id() + "'.");
+            if (!nodeIds.add(node.stableId())) {
+                errors.add("Duplicate node ID detected: '" + node.stableId() + "'.");
             }
         }
 
