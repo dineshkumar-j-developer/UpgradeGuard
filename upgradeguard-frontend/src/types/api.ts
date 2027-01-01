@@ -117,3 +117,68 @@ export interface SnapshotDetailDto {
     conflictsJson: string;
   }>;
 }
+
+export interface ModuleSummaryDto {
+  sourceFile: string;
+  moduleCoordinates: string | null;
+  complete: boolean;
+  nodeCount: number;
+  edgeCount: number;
+}
+
+export interface GraphNodeDto {
+  id: string;
+  moduleSourceFile: string;
+  nodeKey: string;
+  groupId: string;
+  artifactId: string;
+  version: string | null;
+  packaging: string | null;
+  classifier: string | null;
+  scope: string | null;
+  optional: boolean;
+  direct: boolean;
+  depth: number;
+  resolutionStatus: 'RESOLVED' | 'UNRESOLVED' | string;
+}
+
+export interface GraphEdgeDto {
+  moduleSourceFile: string;
+  fromNodeKey: string;
+  toNodeKey: string;
+  scope: string | null;
+  optional: boolean;
+}
+
+export interface DependencyGraphResponseDto {
+  analysisId: string;
+  contextKey: string;
+  status: string;
+  complete: boolean;
+  modules: ModuleSummaryDto[];
+  nodes: GraphNodeDto[];
+  edges: GraphEdgeDto[];
+}
+
+export interface PagedResponse<T> {
+  data: T;
+  pagination: PaginationMeta | null;
+}
+
+export interface UpgradeCandidateDto {
+  moduleSourceFile?: string;
+  groupId: string;
+  artifactId: string;
+  classifier?: string;
+  currentVersion: string;
+  candidateVersion: string;
+  updateType: 'PATCH' | 'MINOR' | 'MAJOR';
+  metadataSource: string;
+  rationale: string;
+}
+
+export interface UpgradeCandidatesResponseDto {
+  analysisId: string;
+  candidates: UpgradeCandidateDto[];
+  diagnostics: string[];
+}

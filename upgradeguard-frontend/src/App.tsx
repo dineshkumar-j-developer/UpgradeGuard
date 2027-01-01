@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { AppShell } from './components/layout/AppShell';
 import { AuthProvider } from './context/AuthContext';
+import { DependencyGraphPage } from './pages/DependencyGraphPage';
 import { LoginPage } from './pages/LoginPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { RegisterPage } from './pages/RegisterPage';
@@ -16,6 +17,7 @@ export function App() {
           <Route element={<ProtectedRoute />}>
             <Route element={<AppShell />}>
               <Route path="/projects" element={<ProjectsPage />} />
+              <Route path="/analyses/:analysisId/dependencies" element={<DependencyGraphPage />} />
             </Route>
           </Route>
           <Route path="*" element={<Navigate to="/projects" replace />} />

@@ -1,12 +1,15 @@
 import type {
   ApiEnvelope,
   AuthResponse,
+  DependencyGraphResponseDto,
   DiscoveryDto,
   ErrorEnvelope,
+  PagedResponse,
   ProjectDto,
   RepositoryConnectionDto,
   SnapshotDetailDto,
   SnapshotSummaryDto,
+  UpgradeCandidatesResponseDto,
   UserDto,
 } from '../types/api';
 
@@ -76,7 +79,7 @@ export async function refreshSession(): Promise<AuthResponse | null> {
   return refreshPromise;
 }
 
-async function request<T>(path: string, init: RequestInit = {}, retryOn401 = true): Promise<T> {
+async function requestEnvelope<T>(path: string, init: RequestInit = {}, retryOn401 = true): Promise<ApiEnvelope<T>> {
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
   if (init.body && !headers.has('Content-Type')) {
@@ -95,7 +98,7 @@ async function request<T>(path: string, init: RequestInit = {}, retryOn401 = tru
   if (response.status === 401 && retryOn401 && !path.startsWith('/auth/')) {
     const refreshed = await refreshSession();
     if (refreshed) {
-      return request<T>(path, init, false);
+      return requestEnvelope<T>(path, init, false);
     }
   }
 
@@ -104,10 +107,14 @@ async function request<T>(path: string, init: RequestInit = {}, retryOn401 = tru
   }
 
   if (response.status === 204) {
-    return undefined as T;
+    return { data: undefined as T, meta: { requestId: '' } };
   }
 
-  const envelope = (await response.json()) as ApiEnvelope<T>;
+  return (await response.json()) as ApiEnvelope<T>;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, retryOn401 = true): Promise<T> {
+  const envelope = await requestEnvelope<T>(path, init, retryOn401);
   return envelope.data;
 }
 
@@ -160,4 +167,28 @@ export const api = {
 
   getSnapshotDetail: (repositoryId: string, snapshotId: string) =>
     request<SnapshotDetailDto>(`/repositories/${repositoryId}/analyses/${snapshotId}`),
+
+  getAnalysisDependencies: async (
+    analysisId: string,
+    options: { module?: string; page?: number; size?: number } = {},
+  ): Promise<PagedResponse<DependencyGraphResponseDto>> => {
+    const params = new URLSearchParams();
+    if (options.module && options.module.trim().length > 0) {
+      params.set('module', options.module.trim());
+    }
+    params.set('page', String(options.page ?? 0));
+    params.set('size', String(options.size ?? 50));
+    const envelope = await requestEnvelope<DependencyGraphResponseDto>(
+      `/analyses/${encodeURIComponent(analysisId)}/dependencies?${params.toString()}`,
+    );
+    return {
+      data: envelope.data,
+      pagination: envelope.meta?.pagination ?? null,
+    };
+  },
+
+  getAnalysisUpgradeCandidates: (analysisId: string) =>
+    request<UpgradeCandidatesResponseDto>(
+      `/analyses/${encodeURIComponent(analysisId)}/upgrade-candidates`,
+    ),
 };
