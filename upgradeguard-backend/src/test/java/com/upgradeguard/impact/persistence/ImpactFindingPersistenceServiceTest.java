@@ -1,0 +1,162 @@
+package com.upgradeguard.impact.persistence;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.upgradeguard.common.exception.ResourceNotFoundException;
+import com.upgradeguard.dependency.dto.DiagnosticResponse;
+import com.upgradeguard.dependency.persistence.DependencySnapshotEntity;
+import com.upgradeguard.dependency.persistence.DependencySnapshotRepository;
+import com.upgradeguard.impact.comparison.dto.ContextComparisonResponse;
+import com.upgradeguard.impact.comparison.dto.DependencyChangeResponse;
+import com.upgradeguard.impact.comparison.dto.DependencyChangeType;
+import com.upgradeguard.impact.comparison.dto.ModuleComparisonResponse;
+import com.upgradeguard.impact.risk.dto.ConfidenceLevel;
+import com.upgradeguard.impact.risk.dto.RiskCategory;
+import com.upgradeguard.impact.signature.service.ImpactSignatureGenerator;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class ImpactFindingPersistenceServiceTest {
+
+    @Mock
+    private DependencySnapshotRepository snapshotRepository;
+
+    @Mock
+    private ImpactFindingRepository findingRepository;
+
+    private final ImpactSignatureGenerator signatureGenerator = new ImpactSignatureGenerator();
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void shouldGenerateIdenticalSha256SignaturesRegardlessOfChangeOrder() {
+        UUID ownerId = UUID.randomUUID();
+        DependencySnapshotEntity snapshot = new DependencySnapshotEntity(
+                UUID.randomUUID(), ownerId, null, "sha-1", "jdk21", "COMPLETED", true, "[]"
+        );
+        when(snapshotRepository.findByIdAndOwnerUserId(snapshot.getId(), ownerId))
+                .thenReturn(Optional.of(snapshot));
+        when(findingRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+
+        DependencyChangeResponse c1 = new DependencyChangeResponse(
+                DependencyChangeType.VERSION_CHANGED, "com.example:alpha:jar",
+                "1.0.0", "1.1.0", "compile", "compile", 1, 1, false, false,
+                List.of(), List.of(), null, null, "version bump"
+        );
+        DependencyChangeResponse c2 = new DependencyChangeResponse(
+                DependencyChangeType.ADDED, "com.example:beta:jar",
+                null, "2.0.0", null, "runtime", null, 2, null, false,
+                List.of(), List.of(), "com.example:alpha:jar:1.1.0", "com.example:beta:jar:2.0.0", "added"
+        );
+
+        ContextComparisonResponse ordered = contextComparison("FULL", List.of(c1, c2), List.of());
+        ContextComparisonResponse reversed = contextComparison("FULL", List.of(c2, c1), List.of());
+
+        ImpactFindingPersistenceService service = new ImpactFindingPersistenceService(
+                snapshotRepository, findingRepository, signatureGenerator, objectMapper
+        );
+
+        var first = service.persistContextImpactFindings(ownerId, snapshot.getId(), ordered);
+        var second = service.persistContextImpactFindings(ownerId, snapshot.getId(), reversed);
+
+        assertEquals(1, first.size());
+        assertEquals(64, first.get(0).signatureHash().length());
+        assertEquals(first.get(0).signatureHash(), second.get(0).signatureHash());
+        assertEquals("FULL", first.get(0).graphCompleteness());
+        assertEquals("HIGH", first.get(0).confidenceLevel());
+        assertEquals("MEDIUM", first.get(0).riskCategory());
+    }
+
+    @Test
+    void shouldNeverCollapseUnavailableOrUnknownEvidenceIntoLowRisk() {
+        assertEquals(ConfidenceLevel.UNKNOWN, ImpactFindingPersistenceService.mapConfidence("UNAVAILABLE", false));
+        assertEquals(RiskCategory.INSUFFICIENT_EVIDENCE, ImpactFindingPersistenceService.mapRisk("UNAVAILABLE", false, false));
+        assertEquals(ConfidenceLevel.MEDIUM, ImpactFindingPersistenceService.mapConfidence("PARTIAL", false));
+        assertEquals(RiskCategory.INSUFFICIENT_EVIDENCE, ImpactFindingPersistenceService.mapRisk("PARTIAL", false, false));
+        assertEquals(ConfidenceLevel.LOW, ImpactFindingPersistenceService.mapConfidence("PARTIAL", true));
+        assertEquals(RiskCategory.CRITICAL, ImpactFindingPersistenceService.mapRisk("PARTIAL", true, true));
+
+        assertThrows(IllegalArgumentException.class, () -> new ImpactFindingEntity(
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                "pom.xml", "jdk21", "GRAPH_CHANGE", "GRAPH_UNAVAILABLE",
+                "LOW", "UNKNOWN", "UNAVAILABLE", "SHA-256", "", "invalid", "[]"
+        ));
+    }
+
+    @Test
+    void shouldPersistDiagnosticsForUnavailableAndPartialModulesAndEnforceOwnership() {
+        UUID ownerId = UUID.randomUUID();
+        UUID otherId = UUID.randomUUID();
+        DependencySnapshotEntity snapshot = new DependencySnapshotEntity(
+                UUID.randomUUID(), ownerId, null, "sha-2", "jdk21", "PARTIAL", false, "[]"
+        );
+        when(snapshotRepository.findByIdAndOwnerUserId(snapshot.getId(), ownerId))
+                .thenReturn(Optional.of(snapshot));
+        when(snapshotRepository.findByIdAndOwnerUserId(snapshot.getId(), otherId))
+                .thenReturn(Optional.empty());
+        when(findingRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+
+        ContextComparisonResponse unavailable = contextComparison(
+                "UNAVAILABLE",
+                List.of(),
+                List.of(new DiagnosticResponse("pom.xml", "ERROR", "Resolution failed"))
+        );
+
+        ImpactFindingPersistenceService service = new ImpactFindingPersistenceService(
+                snapshotRepository, findingRepository, signatureGenerator, objectMapper
+        );
+        var saved = service.persistContextImpactFindings(ownerId, snapshot.getId(), unavailable);
+
+        assertEquals(1, saved.size());
+        assertEquals("UNAVAILABLE", saved.get(0).graphCompleteness());
+        assertEquals("UNKNOWN", saved.get(0).confidenceLevel());
+        assertEquals("INSUFFICIENT_EVIDENCE", saved.get(0).riskCategory());
+        assertTrue(saved.get(0).diagnosticsJson().contains("Resolution failed"));
+        assertTrue(saved.get(0).diagnosticsJson().contains("confidence=UNKNOWN"));
+
+        assertThrows(ResourceNotFoundException.class, () -> service.getFindings(otherId, snapshot.getId()));
+        assertThrows(ResourceNotFoundException.class,
+                () -> service.persistContextImpactFindings(otherId, snapshot.getId(), unavailable));
+    }
+
+    private static ContextComparisonResponse contextComparison(
+            String confidence,
+            List<DependencyChangeResponse> changes,
+            List<DiagnosticResponse> diagnostics
+    ) {
+        ModuleComparisonResponse mod = new ModuleComparisonResponse(
+                "pom.xml",
+                "com.example:app:1.0.0",
+                "FULL".equals(confidence) ? "COMPLETE" : ("PARTIAL".equals(confidence) ? "PARTIAL" : "FAILED"),
+                "FULL".equals(confidence) ? "COMPLETE" : ("PARTIAL".equals(confidence) ? "PARTIAL" : "FAILED"),
+                confidence,
+                !changes.isEmpty(),
+                changes,
+                diagnostics
+        );
+        return new ContextComparisonResponse(
+                "jdk21",
+                "21",
+                null,
+                Map.of(),
+                Set.of(),
+                Set.of(),
+                "FULL".equals(confidence) ? "COMPLETE" : ("PARTIAL".equals(confidence) ? "PARTIAL" : "FAILED"),
+                "FULL".equals(confidence) ? "COMPLETE" : ("PARTIAL".equals(confidence) ? "PARTIAL" : "FAILED"),
+                confidence,
+                !changes.isEmpty(),
+                List.of(mod)
+        );
+    }
+}
