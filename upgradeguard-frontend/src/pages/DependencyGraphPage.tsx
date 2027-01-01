@@ -120,9 +120,19 @@ export function DependencyGraphPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
         <div>
-          <Link to="/projects" style={{ fontSize: '0.875rem', color: '#2563eb' }}>
-            ← Back to Projects
-          </Link>
+          <div style={{ display: 'flex', gap: '1rem', fontSize: '0.875rem' }}>
+            <Link to="/projects" style={{ color: '#2563eb' }}>
+              ← Back to Projects
+            </Link>
+            {analysisId && (
+              <Link
+                to={`/analyses/${encodeURIComponent(analysisId)}/compare${repositoryId ? `?repositoryId=${encodeURIComponent(repositoryId)}` : ''}`}
+                style={{ color: '#2563eb' }}
+              >
+                Compare with another snapshot
+              </Link>
+            )}
+          </div>
           <h1 style={{ margin: '0.25rem 0 0' }}>Dependency Graph</h1>
           {graph && (
             <p style={{ margin: '0.25rem 0 0', fontSize: '0.875rem', color: '#475569' }}>

@@ -1,6 +1,7 @@
 import type {
   ApiEnvelope,
   AuthResponse,
+  DependencyDiffResponseDto,
   DependencyGraphResponseDto,
   DiscoveryDto,
   ErrorEnvelope,
@@ -191,4 +192,22 @@ export const api = {
     request<UpgradeCandidatesResponseDto>(
       `/analyses/${encodeURIComponent(analysisId)}/upgrade-candidates`,
     ),
+
+  getAnalysisDiff: async (
+    baselineAnalysisId: string,
+    compareToAnalysisId: string,
+    options: { page?: number; size?: number } = {},
+  ): Promise<PagedResponse<DependencyDiffResponseDto>> => {
+    const params = new URLSearchParams();
+    params.set('compareTo', compareToAnalysisId);
+    params.set('page', String(options.page ?? 0));
+    params.set('size', String(options.size ?? 50));
+    const envelope = await requestEnvelope<DependencyDiffResponseDto>(
+      `/analyses/${encodeURIComponent(baselineAnalysisId)}/diff?${params.toString()}`,
+    );
+    return {
+      data: envelope.data,
+      pagination: envelope.meta?.pagination ?? null,
+    };
+  },
 };

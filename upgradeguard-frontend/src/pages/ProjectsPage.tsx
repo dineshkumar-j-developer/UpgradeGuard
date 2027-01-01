@@ -264,6 +264,12 @@ export function ProjectsPage() {
                     >
                       View Dependency Graph
                     </Link>
+                    <Link
+                      to={`/analyses/${s.id}/compare?repositoryId=${encodeURIComponent(selectedRepoId)}`}
+                      style={{ fontSize: '0.85rem', color: '#2563eb' }}
+                    >
+                      Compare
+                    </Link>
                   </li>
                 ))}
               </ul>

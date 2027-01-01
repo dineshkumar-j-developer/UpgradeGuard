@@ -182,3 +182,29 @@ export interface UpgradeCandidatesResponseDto {
   candidates: UpgradeCandidateDto[];
   diagnostics: string[];
 }
+
+export interface DiffSummaryDto {
+  upgradedCount: number;
+  addedCount: number;
+  removedCount: number;
+  unchangedCount: number;
+}
+
+export type DependencyChangeType = 'ADDED' | 'REMOVED' | 'UPGRADED' | string;
+
+export interface DependencyChangeDto {
+  groupId: string;
+  artifactId: string;
+  changeType: DependencyChangeType;
+  fromVersion: string | null;
+  toVersion: string | null;
+}
+
+export interface DependencyDiffResponseDto {
+  baselineAnalysisId: string;
+  candidateAnalysisId: string;
+  baselineStatus: string;
+  candidateStatus: string;
+  summary: DiffSummaryDto;
+  changes: DependencyChangeDto[];
+}
