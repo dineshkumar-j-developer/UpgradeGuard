@@ -1,0 +1,15 @@
+# Environment files & local secrets
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Local archive / backup bundles (prevent committing secrets inside zips)
+/upgradeguard-backend.zip
+*.tar.gz
+
+# Local IDE metadata containing connection details
+**/.idea/dataSources.local.xml
+**/.idea/workspace.xml
