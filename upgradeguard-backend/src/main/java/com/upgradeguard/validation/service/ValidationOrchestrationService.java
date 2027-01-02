@@ -48,6 +48,8 @@ public class ValidationOrchestrationService {
     private final ContextReductionService contextReductionService;
     private final MavenPomVersionUpdater pomVersionUpdater;
     private final DockerMavenValidationRunner validationRunner;
+    private final ManagedRepositoryPathResolver managedRepositoryPathResolver;
+    private final ValidationQuotaGuard quotaGuard;
 
     public ValidationOrchestrationService(
             DependencyDiscoveryService dependencyDiscoveryService,
@@ -55,33 +57,49 @@ public class ValidationOrchestrationService {
             MavenPomVersionUpdater pomVersionUpdater,
             DockerMavenValidationRunner validationRunner
     ) {
+        this(
+                dependencyDiscoveryService,
+                contextReductionService,
+                pomVersionUpdater,
+                validationRunner,
+                new ManagedRepositoryPathResolver(System.getProperty("java.io.tmpdir") + "/upgradeguard-managed-repos"),
+                new ValidationQuotaGuard()
+        );
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ValidationOrchestrationService(
+            DependencyDiscoveryService dependencyDiscoveryService,
+            ContextReductionService contextReductionService,
+            MavenPomVersionUpdater pomVersionUpdater,
+            DockerMavenValidationRunner validationRunner,
+            ManagedRepositoryPathResolver managedRepositoryPathResolver,
+            ValidationQuotaGuard quotaGuard
+    ) {
         this.dependencyDiscoveryService = dependencyDiscoveryService;
         this.contextReductionService = contextReductionService;
         this.pomVersionUpdater = pomVersionUpdater;
         this.validationRunner = validationRunner;
+        this.managedRepositoryPathResolver = managedRepositoryPathResolver;
+        this.quotaGuard = quotaGuard;
     }
 
     public ValidationResponse validate(ValidationRequest request)
             throws IOException, InterruptedException {
-        if (request == null) {
-            throw new IllegalArgumentException("Request body is required.");
-        }
-        if (request.upgrades() == null || request.upgrades().isEmpty()) {
-            throw new IllegalArgumentException("At least one upgrade proposal is required.");
-        }
+        quotaGuard.validateRequest(request);
 
         List<BuildFileContent> originalSnapshot = loadOriginalSnapshot(request);
-        boolean offline = Boolean.TRUE.equals(request.offline());
+        // Secure default: offline / no-network mode unless caller explicitly passes offline=false.
+        boolean offline = request.offline() == null || request.offline();
         ValidationResourceLimits limits = request.limits() == null
                 ? ValidationResourceLimits.defaults(offline)
                 : request.limits().withDefaults(offline);
+        quotaGuard.validateLimits(limits);
         List<ValidationStage> stages = (request.stages() == null || request.stages().isEmpty())
                 ? DEFAULT_STAGES
                 : List.copyOf(request.stages());
 
-        Path localRepoPath = (request.localRepositoryPath() != null && !request.localRepositoryPath().isBlank())
-                ? Path.of(request.localRepositoryPath().trim()).toAbsolutePath().normalize()
-                : null;
+        Path localRepoPath = managedRepositoryPathResolver.resolveManagedRepository(request.managedRepositoryId());
 
         // 1. Reduce build contexts via existing Part 2 pipeline.
         UpgradeSimulationRequest simulationRequest = new UpgradeSimulationRequest(
@@ -94,8 +112,8 @@ public class ValidationOrchestrationService {
                 request.explicitlyActiveProfiles(),
                 request.explicitlyInactiveProfiles(),
                 request.projectDirectory(),
-                request.offline(),
-                request.localRepositoryPath(),
+                offline,
+                localRepoPath == null ? null : localRepoPath.toString(),
                 request.maxContexts()
         );
         ContextReductionResponse reduction = contextReductionService.simulateAndReduce(simulationRequest);

@@ -50,7 +50,8 @@ class AnalysisPersistenceServiceTest {
         AnalysisPersistenceService service = new AnalysisPersistenceService(repo, objectMapper);
         AnalysisResponse original = sampleAnalysis("an-100", "https://github.com/org/repo", RiskCategory.LOW, AnalysisOverallStatus.COMPLETED);
 
-        AnalysisRunEntity saved = service.save(original);
+        java.util.UUID ownerId = java.util.UUID.randomUUID();
+        AnalysisRunEntity saved = service.save(original, ownerId, null, null);
 
         assertEquals("an-100", saved.getAnalysisId());
         assertEquals("https://github.com/org/repo", saved.getRepositoryUrl());
@@ -61,8 +62,8 @@ class AnalysisPersistenceServiceTest {
         assertEquals(1, saved.getStages().size());
         assertEquals(1, saved.getDiagnostics().size());
 
-        when(repo.findByAnalysisId("an-100")).thenReturn(Optional.of(saved));
-        AnalysisResponse loaded = service.getByAnalysisId("an-100");
+        when(repo.findByAnalysisIdAndOwnerUserId("an-100", ownerId)).thenReturn(Optional.of(saved));
+        AnalysisResponse loaded = service.getByAnalysisIdForOwner(ownerId, "an-100");
 
         assertEquals(original.analysisId(), loaded.analysisId());
         assertEquals(original.overallStatus(), loaded.overallStatus());
@@ -102,7 +103,10 @@ class AnalysisPersistenceServiceTest {
         when(repo.findAll(any(Specification.class), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(entity)));
 
-        AnalysisHistoryPageResponse page = service.findHistory(
+        java.util.UUID ownerId = java.util.UUID.randomUUID();
+        java.util.UUID otherUserId = java.util.UUID.randomUUID();
+        AnalysisHistoryPageResponse page = service.findHistoryForOwner(
+                ownerId,
                 "https://github.com/org/repo", "LOW",
                 Instant.parse("2026-01-01T00:00:00Z"), null,
                 0, 10, "createdAt", "desc"
@@ -110,12 +114,16 @@ class AnalysisPersistenceServiceTest {
         assertEquals(1, page.totalElements());
         assertEquals("an-1", page.content().get(0).analysisId());
 
-        when(repo.findByAnalysisId("missing")).thenReturn(Optional.empty());
-        assertThrows(AnalysisNotFoundException.class, () -> service.getByAnalysisId("missing"));
-        assertThrows(AnalysisNotFoundException.class, () -> service.deleteByAnalysisId("missing"));
+        when(repo.findByAnalysisIdAndOwnerUserId("missing", ownerId)).thenReturn(Optional.empty());
+        assertThrows(AnalysisNotFoundException.class, () -> service.getByAnalysisIdForOwner(ownerId, "missing"));
+        assertThrows(AnalysisNotFoundException.class, () -> service.deleteByAnalysisIdForOwner(ownerId, "missing"));
 
-        when(repo.findByAnalysisId("an-1")).thenReturn(Optional.of(entity));
-        service.deleteByAnalysisId("an-1");
+        when(repo.findByAnalysisIdAndOwnerUserId("an-1", otherUserId)).thenReturn(Optional.empty());
+        assertThrows(AnalysisNotFoundException.class, () -> service.getByAnalysisIdForOwner(otherUserId, "an-1"));
+        assertThrows(AnalysisNotFoundException.class, () -> service.deleteByAnalysisIdForOwner(otherUserId, "an-1"));
+
+        when(repo.findByAnalysisIdAndOwnerUserId("an-1", ownerId)).thenReturn(Optional.of(entity));
+        service.deleteByAnalysisIdForOwner(ownerId, "an-1");
         ArgumentCaptor<AnalysisRunEntity> deleted = ArgumentCaptor.forClass(AnalysisRunEntity.class);
         verify(repo).delete(deleted.capture());
         assertEquals("an-1", deleted.getValue().getAnalysisId());

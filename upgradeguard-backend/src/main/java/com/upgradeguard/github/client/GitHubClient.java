@@ -38,21 +38,37 @@ public class GitHubClient {
 
     private record TreeDirectory(
             String sha,
-            String path
+            String path,
+            int depth
     ) {
     }
 
     private record SubtreeResult(
             String path,
-            GitHubTreeResponse tree
+            int depth,
+            GitHubTreeResponse tree,
+            int responseBytes
     ) {
     }
+
+    public static final int DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+    public static final int DEFAULT_MAX_TREE_ITEMS = 20_000;
+    public static final int DEFAULT_MAX_TREE_DIRECTORIES = 2_000;
+    public static final int DEFAULT_MAX_TREE_DEPTH = 32;
+    public static final long DEFAULT_MAX_TOTAL_TREE_BYTES = 16L * 1024 * 1024;
+    public static final long DEFAULT_MAX_TREE_DURATION_SECONDS = 30L;
 
     private final HttpClient httpClient;
     private final JsonMapper jsonMapper;
     private final String githubToken;
     private final String apiBaseUrl;
     private final String oauthBaseUrl;
+    private final int maxResponseBytes;
+    private final int maxTreeItems;
+    private final int maxTreeDirectories;
+    private final int maxTreeDepth;
+    private final long maxTotalTreeBytes;
+    private final long maxTreeDurationSeconds;
     private static final Logger log =
             LoggerFactory.getLogger(GitHubClient.class);
 
@@ -70,11 +86,39 @@ public class GitHubClient {
             @Value("${upgradeguard.github.api-base-url:https://api.github.com}") String apiBaseUrl,
             @Value("${upgradeguard.github.oauth-base-url:https://github.com}") String oauthBaseUrl
     ) {
-        this.httpClient = HttpClient.newHttpClient();
+        this(
+                jsonMapper, githubToken, apiBaseUrl, oauthBaseUrl,
+                DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_MAX_TREE_ITEMS,
+                DEFAULT_MAX_TREE_DIRECTORIES, DEFAULT_MAX_TREE_DEPTH,
+                DEFAULT_MAX_TOTAL_TREE_BYTES, DEFAULT_MAX_TREE_DURATION_SECONDS
+        );
+    }
+
+    public GitHubClient(
+            JsonMapper jsonMapper,
+            String githubToken,
+            String apiBaseUrl,
+            String oauthBaseUrl,
+            int maxResponseBytes,
+            int maxTreeItems,
+            int maxTreeDirectories,
+            int maxTreeDepth,
+            long maxTotalTreeBytes,
+            long maxTreeDurationSeconds
+    ) {
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
         this.jsonMapper = jsonMapper;
         this.githubToken = githubToken;
         this.apiBaseUrl = apiBaseUrl.endsWith("/") ? apiBaseUrl.substring(0, apiBaseUrl.length() - 1) : apiBaseUrl;
         this.oauthBaseUrl = oauthBaseUrl.endsWith("/") ? oauthBaseUrl.substring(0, oauthBaseUrl.length() - 1) : oauthBaseUrl;
+        this.maxResponseBytes = maxResponseBytes;
+        this.maxTreeItems = maxTreeItems;
+        this.maxTreeDirectories = maxTreeDirectories;
+        this.maxTreeDepth = maxTreeDepth;
+        this.maxTotalTreeBytes = maxTotalTreeBytes;
+        this.maxTreeDurationSeconds = maxTreeDurationSeconds;
     }
 
     // Common method for creating GitHub requests (omits Authorization header when token is blank)
@@ -225,7 +269,7 @@ public class GitHubClient {
             String repository
     ) throws IOException, InterruptedException {
 
-        String url = "https://api.github.com/repos/"
+        String url = apiBaseUrl + "/repos/"
                 + owner + "/" + repository + "/contents/";
 
         HttpRequest request = createRequest(
@@ -233,9 +277,11 @@ public class GitHubClient {
                 "application/vnd.github+json"
         ).build();
 
-        HttpResponse<String> response = httpClient.send(
+        BoundedResponseReader.BoundedHttpResponse response = BoundedResponseReader.sendBounded(
+                httpClient,
                 request,
-                HttpResponse.BodyHandlers.ofString()
+                maxResponseBytes,
+                "repository contents retrieval"
         );
 
         checkGitHubResponse(response, "repository contents retrieval");
@@ -270,13 +316,22 @@ public class GitHubClient {
             return cachedTree;
         }
 
-        String url = "https://api.github.com/repos/"
+        String url = apiBaseUrl + "/repos/"
                 + owner + "/"
                 + repository
                 + "/git/trees/"
                 + rootTreeSha;
 
-        GitHubTreeResponse rootTree = fetchTree(url);
+        Instant deadline = Instant.now().plusSeconds(maxTreeDurationSeconds);
+        long[] totalBytes = {0L};
+        int[] totalDirectories = {0};
+
+        TreeFetchResult rootFetch = fetchTreeBounded(url);
+        totalBytes[0] += rootFetch.responseBytes();
+        if (totalBytes[0] > maxTotalTreeBytes) {
+            throw new IOException("Aggregate GitHub tree response size exceeded limit (" + maxTotalTreeBytes + " bytes).");
+        }
+        GitHubTreeResponse rootTree = rootFetch.tree();
 
         List<GitHubTreeItemResponse> allItems =
                 new ArrayList<>();
@@ -287,8 +342,10 @@ public class GitHubClient {
         processTreeItems(
                 rootTree,
                 "",
+                0,
                 allItems,
-                pendingDirectories
+                pendingDirectories,
+                totalDirectories
         );
 
         ExecutorService executor =
@@ -299,6 +356,9 @@ public class GitHubClient {
 
         try {
             while (!pendingDirectories.isEmpty()) {
+                if (Instant.now().isAfter(deadline)) {
+                    throw new IOException("GitHub repository tree traversal exceeded time budget (" + maxTreeDurationSeconds + "s).");
+                }
 
                 List<TreeDirectory> batch =
                         new ArrayList<>();
@@ -327,16 +387,21 @@ public class GitHubClient {
                 for (TreeDirectory directory : batch) {
 
                     String subtreeUrl =
-                            "https://api.github.com/repos/"
+                            apiBaseUrl + "/repos/"
                                     + owner + "/"
                                     + repository
                                     + "/git/trees/"
                                     + directory.sha();
 
-                    tasks.add(() -> new SubtreeResult(
-                            directory.path(),
-                            fetchTree(subtreeUrl)
-                    ));
+                    tasks.add(() -> {
+                        TreeFetchResult fetched = fetchTreeBounded(subtreeUrl);
+                        return new SubtreeResult(
+                                directory.path(),
+                                directory.depth(),
+                                fetched.tree(),
+                                fetched.responseBytes()
+                        );
+                    });
                 }
 
                 List<Future<SubtreeResult>> futures =
@@ -346,12 +411,20 @@ public class GitHubClient {
 
                     try {
                         SubtreeResult result = future.get();
+                        totalBytes[0] += result.responseBytes();
+                        if (totalBytes[0] > maxTotalTreeBytes) {
+                            throw new IOException(
+                                    "Aggregate GitHub tree response size exceeded limit (" + maxTotalTreeBytes + " bytes)."
+                            );
+                        }
 
                         processTreeItems(
                                 result.tree(),
                                 result.path(),
+                                result.depth(),
                                 allItems,
-                                pendingDirectories
+                                pendingDirectories,
+                                totalDirectories
                         );
 
                     } catch (ExecutionException e) {
@@ -419,7 +492,7 @@ public class GitHubClient {
                 StandardCharsets.UTF_8
         );
 
-        String url = "https://api.github.com/repos/"
+        String url = apiBaseUrl + "/repos/"
                 + owner + "/"
                 + repository
                 + "/contents/"
@@ -431,9 +504,11 @@ public class GitHubClient {
                 "application/vnd.github.raw+json"
         ).build();
 
-        HttpResponse<String> response = httpClient.send(
+        BoundedResponseReader.BoundedHttpResponse response = BoundedResponseReader.sendBounded(
+                httpClient,
                 request,
-                HttpResponse.BodyHandlers.ofString()
+                maxResponseBytes,
+                "file content retrieval"
         );
 
         checkGitHubResponse(response, "file content retrieval");
@@ -441,7 +516,10 @@ public class GitHubClient {
         return response.body();
     }
 
-    private GitHubTreeResponse fetchTree(
+    private record TreeFetchResult(GitHubTreeResponse tree, int responseBytes) {
+    }
+
+    private TreeFetchResult fetchTreeBounded(
             String url
     ) throws IOException, InterruptedException {
 
@@ -449,20 +527,22 @@ public class GitHubClient {
 
         log.info("Fetching GitHub tree: {}", url);
 
-
         HttpRequest request = createRequest(
                 url,
                 "application/vnd.github+json"
         ).build();
 
-        HttpResponse<String> response = httpClient.send(
+        BoundedResponseReader.BoundedHttpResponse response = BoundedResponseReader.sendBounded(
+                httpClient,
                 request,
-                HttpResponse.BodyHandlers.ofString()
+                maxResponseBytes,
+                "repository tree retrieval"
         );
         log.info(
-                "GitHub tree fetched in {} ms. Status: {}",
+                "GitHub tree fetched in {} ms. Status: {} bytes: {}",
                 System.currentTimeMillis() - startTime,
-                response.statusCode()
+                response.statusCode(),
+                response.byteLength()
         );
         checkGitHubResponse(response, "repository tree retrieval");
 
@@ -477,7 +557,7 @@ public class GitHubClient {
             );
         }
 
-        return tree;
+        return new TreeFetchResult(tree, response.byteLength());
     }
 
 
@@ -491,75 +571,22 @@ public class GitHubClient {
 
         return getRepositoryTree(snapshot);
     }
-    private void collectTreeItems(
-            String owner,
-            String repository,
-            GitHubTreeResponse currentTree,
-            String parentPath,
-            List<GitHubTreeItemResponse> allItems,
-            Set<String> activeTreeShas
-    ) throws IOException, InterruptedException {
-
-        if (!activeTreeShas.add(currentTree.sha())) {
-            throw new IOException(
-                    "Circular tree reference detected: "
-                            + currentTree.sha()
-            );
-        }
-
-        try {
-            for (GitHubTreeItemResponse item : currentTree.tree()) {
-
-                String fullPath = parentPath.isEmpty()
-                        ? item.path()
-                        : parentPath + "/" + item.path();
-
-                GitHubTreeItemResponse fullItem =
-                        new GitHubTreeItemResponse(
-                                fullPath,
-                                item.type(),
-                                item.sha(),
-                                item.size(),
-                                item.url()
-                        );
-
-                allItems.add(fullItem);
-
-                if ("tree".equals(item.type())) {
-
-                    String subtreeUrl =
-                            "https://api.github.com/repos/"
-                                    + owner + "/"
-                                    + repository
-                                    + "/git/trees/"
-                                    + item.sha();
-
-                    GitHubTreeResponse subtree =
-                            fetchTree(subtreeUrl);
-
-                    collectTreeItems(
-                            owner,
-                            repository,
-                            subtree,
-                            fullPath,
-                            allItems,
-                            activeTreeShas
-                    );
-                }
-            }
-        } finally {
-            activeTreeShas.remove(currentTree.sha());
-        }
-    }
 
     private void processTreeItems(
             GitHubTreeResponse currentTree,
             String parentPath,
+            int currentDepth,
             List<GitHubTreeItemResponse> allItems,
-            Queue<TreeDirectory> pendingDirectories
-    ) {
+            Queue<TreeDirectory> pendingDirectories,
+            int[] totalDirectories
+    ) throws IOException {
 
         for (GitHubTreeItemResponse item : currentTree.tree()) {
+            if (allItems.size() >= maxTreeItems) {
+                throw new IOException(
+                        "GitHub repository tree exceeded max allowed items (" + maxTreeItems + ")."
+                );
+            }
 
             String fullPath = parentPath.isEmpty()
                     ? item.path()
@@ -577,11 +604,23 @@ public class GitHubClient {
             allItems.add(fullItem);
 
             if ("tree".equals(item.type())) {
-
+                int nextDepth = currentDepth + 1;
+                if (nextDepth > maxTreeDepth) {
+                    throw new IOException(
+                            "GitHub repository tree exceeded max depth (" + maxTreeDepth + ")."
+                    );
+                }
+                totalDirectories[0]++;
+                if (totalDirectories[0] > maxTreeDirectories) {
+                    throw new IOException(
+                            "GitHub repository tree exceeded max directory count (" + maxTreeDirectories + ")."
+                    );
+                }
                 pendingDirectories.add(
                         new TreeDirectory(
                                 item.sha(),
-                                fullPath
+                                fullPath,
+                                nextDepth
                         )
                 );
             }
@@ -589,25 +628,39 @@ public class GitHubClient {
     }
 
     private void checkGitHubResponse(
+            BoundedResponseReader.BoundedHttpResponse response,
+            String operation
+    ) throws IOException {
+        checkGitHubResponseStatus(response.statusCode(), response.headers(), response.body(), operation);
+    }
+
+    private void checkGitHubResponse(
             HttpResponse<String> response,
             String operation
     ) throws IOException {
+        checkGitHubResponseStatus(response.statusCode(), response.headers(), response.body(), operation);
+    }
 
-        int status = response.statusCode();
+    private void checkGitHubResponseStatus(
+            int status,
+            java.net.http.HttpHeaders headers,
+            String body,
+            String operation
+    ) throws IOException {
 
         if (status >= 200 && status < 300) {
             return;
         }
 
-        String remaining = response.headers()
+        String remaining = headers
                 .firstValue("X-RateLimit-Remaining")
                 .orElse("");
 
-        String reset = response.headers()
+        String reset = headers
                 .firstValue("X-RateLimit-Reset")
                 .orElse("");
 
-        String retryAfter = response.headers()
+        String retryAfter = headers
                 .firstValue("Retry-After")
                 .orElse("");
 
@@ -656,7 +709,7 @@ public class GitHubClient {
                 "GitHub API request failed during "
                         + operation
                         + ". Status: " + status
-                        + ". Response: " + response.body()
+                        + ". Response: " + body
         );
     }
 
@@ -753,7 +806,7 @@ public class GitHubClient {
                 StandardCharsets.UTF_8
         );
 
-        String url = "https://api.github.com/repos/"
+        String url = apiBaseUrl + "/repos/"
                 + owner + "/"
                 + repository
                 + "/commits/"
@@ -764,9 +817,11 @@ public class GitHubClient {
                 "application/vnd.github+json"
         ).build();
 
-        HttpResponse<String> response = httpClient.send(
+        BoundedResponseReader.BoundedHttpResponse response = BoundedResponseReader.sendBounded(
+                httpClient,
                 request,
-                HttpResponse.BodyHandlers.ofString()
+                maxResponseBytes,
+                "latest commit retrieval"
         );
 
         checkGitHubResponse(response, "latest commit retrieval");

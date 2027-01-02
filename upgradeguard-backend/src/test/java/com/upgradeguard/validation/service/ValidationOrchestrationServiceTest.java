@@ -103,7 +103,7 @@ class ValidationOrchestrationServiceTest {
                 List.of(new UpgradeProposalInput("com.test", "lib", "2.0", null, null, null, null)),
                 List.of("17", "21"),
                 null, null, null, null, null,
-                true, localRepo.toString(), 5,
+                true, localRepo.getFileName().toString(), 5,
                 null, null
         ));
 
@@ -141,7 +141,11 @@ class ValidationOrchestrationServiceTest {
         DockerMavenValidationRunner runner = new DockerMavenValidationRunner(
                 executor, new DockerValidationCommandBuilder(), new ValidationResultClassifier()
         );
-        return new ValidationOrchestrationService(null, reductionService, updater, runner);
+        return new ValidationOrchestrationService(
+                null, reductionService, updater, runner,
+                new ManagedRepositoryPathResolver(localRepo.getParent().toString()),
+                new ValidationQuotaGuard()
+        );
     }
 
     private void installSimplePom(String groupId, String artifactId, String version)

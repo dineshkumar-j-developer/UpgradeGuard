@@ -11,11 +11,7 @@ public interface AnalysisRunRepository
         extends JpaRepository<AnalysisRunEntity, UUID>,
         JpaSpecificationExecutor<AnalysisRunEntity> {
 
-    Optional<AnalysisRunEntity> findByAnalysisId(String analysisId);
-
     Optional<AnalysisRunEntity> findByAnalysisIdAndOwnerUserId(String analysisId, UUID ownerUserId);
 
-    boolean existsByAnalysisId(String analysisId);
-
-    void deleteByAnalysisId(String analysisId);
+    boolean existsByAnalysisIdAndOwnerUserId(String analysisId, UUID ownerUserId);
 }

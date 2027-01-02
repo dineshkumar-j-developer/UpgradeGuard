@@ -36,6 +36,9 @@ public class AnalysisJobService {
 
     private static final int DEFAULT_MAX_RETRIES = 3;
     private static final int MAX_PAGE_SIZE = 100;
+    private static final List<AnalysisJobStatus> ACTIVE_STATUSES = List.of(
+            AnalysisJobStatus.QUEUED, AnalysisJobStatus.RUNNING, AnalysisJobStatus.CANCEL_REQUESTED
+    );
     private static final String FAILURE_INVALID_REQUEST = "INVALID_REQUEST";
     private static final String FAILURE_WORKER_INTERRUPTED = "WORKER_INTERRUPTED";
     private static final String FAILURE_EXECUTION_ERROR = "EXECUTION_ERROR";
@@ -46,7 +49,12 @@ public class AnalysisJobService {
     private final DependencySnapshotRepository snapshotRepository;
     private final ObjectMapper objectMapper;
     private final DockerMavenValidationRunner validationRunner;
+    private final int maxActiveJobsPerUser;
+    private final int maxGlobalActiveJobs;
     private final Map<String, String> activeContainerByJobId = new ConcurrentHashMap<>();
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
 
     public AnalysisJobService(
             AnalysisJobRepository jobRepository,
@@ -55,7 +63,18 @@ public class AnalysisJobService {
             DependencySnapshotRepository snapshotRepository,
             ObjectMapper objectMapper
     ) {
-        this(jobRepository, orchestrationService, persistenceService, snapshotRepository, objectMapper, null);
+        this(jobRepository, orchestrationService, persistenceService, snapshotRepository, objectMapper, null, 5, 100);
+    }
+
+    public AnalysisJobService(
+            AnalysisJobRepository jobRepository,
+            AnalysisOrchestrationService orchestrationService,
+            AnalysisPersistenceService persistenceService,
+            DependencySnapshotRepository snapshotRepository,
+            ObjectMapper objectMapper,
+            DockerMavenValidationRunner validationRunner
+    ) {
+        this(jobRepository, orchestrationService, persistenceService, snapshotRepository, objectMapper, validationRunner, 5, 100);
     }
 
     @Autowired
@@ -65,7 +84,9 @@ public class AnalysisJobService {
             AnalysisPersistenceService persistenceService,
             DependencySnapshotRepository snapshotRepository,
             ObjectMapper objectMapper,
-            DockerMavenValidationRunner validationRunner
+            DockerMavenValidationRunner validationRunner,
+            @org.springframework.beans.factory.annotation.Value("${upgradeguard.jobs.max-active-per-user:5}") int maxActiveJobsPerUser,
+            @org.springframework.beans.factory.annotation.Value("${upgradeguard.jobs.max-global-active:100}") int maxGlobalActiveJobs
     ) {
         this.jobRepository = jobRepository;
         this.orchestrationService = orchestrationService;
@@ -73,6 +94,8 @@ public class AnalysisJobService {
         this.snapshotRepository = snapshotRepository;
         this.objectMapper = objectMapper;
         this.validationRunner = validationRunner;
+        this.maxActiveJobsPerUser = Math.max(1, maxActiveJobsPerUser);
+        this.maxGlobalActiveJobs = Math.max(1, maxGlobalActiveJobs);
     }
 
     @Transactional
@@ -82,6 +105,23 @@ public class AnalysisJobService {
         }
         if (request == null || request.upgrades() == null || request.upgrades().isEmpty()) {
             throw new IllegalArgumentException("At least one upgrade proposal is required.");
+        }
+        // Serialize quota check + insert across concurrent transactions in PostgreSQL
+        // (zero schema changes required; lock is automatically released on commit/rollback).
+        acquireQuotaAdvisoryLock();
+        long userActive = jobRepository.countByOwnerUserIdAndStatusIn(ownerUserId, ACTIVE_STATUSES);
+        if (userActive >= maxActiveJobsPerUser) {
+            throw new com.upgradeguard.common.exception.RateLimitExceededException(
+                    "Per-user active analysis job quota exceeded (max " + maxActiveJobsPerUser + ").",
+                    60
+            );
+        }
+        long globalActive = jobRepository.countByStatusIn(ACTIVE_STATUSES);
+        if (globalActive >= maxGlobalActiveJobs) {
+            throw new com.upgradeguard.common.exception.RateLimitExceededException(
+                    "Global analysis job queue is full. Please retry later.",
+                    60
+            );
         }
         validateSnapshotOwnership(ownerUserId, request.snapshotId(), request.upgradedSnapshotId());
 
@@ -381,6 +421,14 @@ public class AnalysisJobService {
         }
         return jobRepository.findByJobIdAndOwnerUserId(jobId.trim(), ownerUserId)
                 .orElseThrow(() -> new AnalysisNotFoundException("Job not found: " + jobId));
+    }
+
+    private void acquireQuotaAdvisoryLock() {
+        if (entityManager == null) {
+            return;
+        }
+        // Fixed 64-bit advisory lock key dedicated to UpgradeGuard job-submission quotas.
+        entityManager.createNativeQuery("SELECT pg_advisory_xact_lock(7418529630147)").getSingleResult();
     }
 
     private void validateSnapshotOwnership(UUID ownerUserId, UUID snapshotId, UUID upgradedSnapshotId) {

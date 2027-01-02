@@ -90,7 +90,10 @@ class AnalysisControllerTest {
         );
         AnalysisOrchestrationService service = new AnalysisOrchestrationService(
                 null, null, apiService, updater, comparisonService,
-                signatureService, reductionService, runner, new UpgradeRiskAssessor()
+                signatureService, reductionService, runner, new UpgradeRiskAssessor(),
+                null, null, null,
+                new com.upgradeguard.validation.service.ManagedRepositoryPathResolver(localRepo.getParent().toString()),
+                new com.upgradeguard.validation.service.ValidationQuotaGuard()
         );
 
         mockMvc = MockMvcBuilders.standaloneSetup(new AnalysisController(service))
@@ -113,7 +116,7 @@ class AnalysisControllerTest {
                     """.formatted(v));
         }
 
-        String escapedRepo = localRepo.toString().replace("\\", "\\\\");
+        String repoId = localRepo.getFileName().toString();
         String body = """
                 {
                   "buildFiles": [
@@ -130,9 +133,9 @@ class AnalysisControllerTest {
                     }
                   ],
                   "offline": true,
-                  "localRepositoryPath": "%s"
+                  "managedRepositoryId": "%s"
                 }
-                """.formatted(escapedRepo);
+                """.formatted(repoId);
 
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(TEST_USER, null, TEST_USER.getAuthorities())

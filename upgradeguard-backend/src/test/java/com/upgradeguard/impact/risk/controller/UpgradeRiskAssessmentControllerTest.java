@@ -87,11 +87,16 @@ class UpgradeRiskAssessmentControllerTest {
         DockerMavenValidationRunner runner = new DockerMavenValidationRunner(
                 stubExecutor, new DockerValidationCommandBuilder(), new ValidationResultClassifier()
         );
+        com.upgradeguard.validation.service.ManagedRepositoryPathResolver pathResolver =
+                new com.upgradeguard.validation.service.ManagedRepositoryPathResolver(localRepo.getParent().toString());
         ValidationOrchestrationService validationService =
-                new ValidationOrchestrationService(null, reductionService, updater, runner);
+                new ValidationOrchestrationService(
+                        null, reductionService, updater, runner,
+                        pathResolver, new com.upgradeguard.validation.service.ValidationQuotaGuard()
+                );
         UpgradeRiskAssessmentOrchestrationService riskService =
                 new UpgradeRiskAssessmentOrchestrationService(
-                        comparisonService, signatureService, validationService, new UpgradeRiskAssessor()
+                        comparisonService, signatureService, validationService, new UpgradeRiskAssessor(), pathResolver
                 );
 
         mockMvc = MockMvcBuilders.standaloneSetup(new UpgradeRiskAssessmentController(riskService))
@@ -114,7 +119,7 @@ class UpgradeRiskAssessmentControllerTest {
                     """.formatted(v));
         }
 
-        String escapedRepo = localRepo.toString().replace("\\", "\\\\");
+        String repoId = localRepo.getFileName().toString();
         String body = """
                 {
                   "buildFiles": [
@@ -131,9 +136,9 @@ class UpgradeRiskAssessmentControllerTest {
                     }
                   ],
                   "offline": true,
-                  "localRepositoryPath": "%s"
+                  "managedRepositoryId": "%s"
                 }
-                """.formatted(escapedRepo);
+                """.formatted(repoId);
 
         mockMvc.perform(post("/api/risk/assess")
                         .contentType(MediaType.APPLICATION_JSON)

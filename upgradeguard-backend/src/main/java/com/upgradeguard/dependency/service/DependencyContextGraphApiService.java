@@ -439,11 +439,31 @@ public class DependencyContextGraphApiService {
         boolean hasLocalPath = localRepositoryPath != null && !localRepositoryPath.isBlank();
         Path repoPath;
         if (hasLocalPath) {
-            repoPath = Path.of(localRepositoryPath.trim()).toAbsolutePath().normalize();
-            if (!Files.exists(repoPath) || !Files.isDirectory(repoPath)) {
+            Path raw = Path.of(localRepositoryPath.trim());
+            if (Files.isSymbolicLink(raw)) {
+                throw new IllegalArgumentException(
+                        "localRepositoryPath must not be a symbolic link."
+                );
+            }
+            repoPath = raw.toAbsolutePath().normalize();
+            String lower = repoPath.toString().toLowerCase(java.util.Locale.ROOT).replace('\\', '/');
+            String rootRelative = lower.matches("^[a-z]:/.*") ? lower.substring(2) : lower;
+            if (lower.contains("docker.sock") || lower.contains("podman.sock") || lower.contains("containerd.sock")
+                    || "/".equals(rootRelative) || rootRelative.startsWith("/etc") || rootRelative.startsWith("/proc")
+                    || rootRelative.startsWith("/sys") || rootRelative.startsWith("/root")
+                    || rootRelative.startsWith("/var/run") || rootRelative.startsWith("/dev")) {
+                throw new IllegalArgumentException("localRepositoryPath points to a forbidden host location.");
+            }
+            if (!Files.exists(repoPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isDirectory(repoPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 throw new IllegalArgumentException(
                         "localRepositoryPath does not exist or is not a directory: " + repoPath
                 );
+            }
+            try {
+                repoPath = repoPath.toRealPath();
+            } catch (IOException e) {
+                throw new IllegalArgumentException("localRepositoryPath could not be canonicalized.");
             }
         } else {
             repoPath = Path.of(System.getProperty("user.home"), ".m2", "repository")

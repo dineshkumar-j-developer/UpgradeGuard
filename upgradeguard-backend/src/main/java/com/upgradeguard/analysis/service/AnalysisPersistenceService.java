@@ -288,23 +288,6 @@ public class AnalysisPersistenceService {
     }
 
     @Transactional(readOnly = true)
-    public AnalysisResponse getByAnalysisId(String analysisId) {
-        if (analysisId == null || analysisId.isBlank()) {
-            throw new IllegalArgumentException("analysisId must not be blank.");
-        }
-        AnalysisRunEntity entity = repository.findByAnalysisId(analysisId.trim())
-                .orElseThrow(() -> new AnalysisNotFoundException(analysisId));
-        try {
-            return objectMapper.readValue(entity.getFullResultJson(), AnalysisResponse.class);
-        } catch (JsonProcessingException e) {
-            throw new AnalysisPersistenceException(
-                    "Failed to deserialize stored analysis result " + analysisId + ".",
-                    e
-            );
-        }
-    }
-
-    @Transactional(readOnly = true)
     public AnalysisResponse getByAnalysisIdForOwner(UUID ownerUserId, String analysisId) {
         if (ownerUserId == null) {
             throw new IllegalArgumentException("ownerUserId must not be null.");
@@ -351,20 +334,6 @@ public class AnalysisPersistenceService {
                 .filter(f -> matchesFilter(f.findingCode(), findingCode))
                 .filter(f -> matchesFilter(f.confidenceLevel(), confidenceLevel))
                 .toList();
-    }
-
-    @Transactional(readOnly = true)
-    public AnalysisHistoryPageResponse findHistory(
-            String repositoryUrl,
-            String riskCategory,
-            Instant fromDate,
-            Instant toDate,
-            int page,
-            int size,
-            String sortBy,
-            String direction
-    ) {
-        return findHistoryInternal(null, repositoryUrl, riskCategory, fromDate, toDate, page, size, sortBy, direction);
     }
 
     @Transactional(readOnly = true)
@@ -477,24 +446,6 @@ public class AnalysisPersistenceService {
             return true;
         }
         return actual != null && actual.equalsIgnoreCase(expected.trim());
-    }
-
-    @Transactional
-    public void deleteByAnalysisId(String analysisId) {
-        if (analysisId == null || analysisId.isBlank()) {
-            throw new IllegalArgumentException("analysisId must not be blank.");
-        }
-        AnalysisRunEntity entity = repository.findByAnalysisId(analysisId.trim())
-                .orElseThrow(() -> new AnalysisNotFoundException(analysisId));
-        try {
-            repository.delete(entity);
-            repository.flush();
-        } catch (DataAccessException e) {
-            throw new AnalysisPersistenceException(
-                    "Failed to delete analysis run " + analysisId + ": " + e.getMessage(),
-                    e
-            );
-        }
     }
 
     private AnalysisSummaryItemResponse toSummaryItem(AnalysisRunEntity e, ImpactFindingSummaryDto findingSummary) {

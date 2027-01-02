@@ -1,13 +1,13 @@
 # Production Readiness Assessment
 
-> **Status:** **READY FOR ACADEMIC DEMONSTRATION & CONTROLLED DEPLOYMENT** — **NOT READY** for untrusted multi-tenant production Docker execution until the `HIGH` deployment controls below are verified in the target environment. See [FINAL_BACKEND_ACCEPTANCE_REPORT.md](FINAL_BACKEND_ACCEPTANCE_REPORT.md) for the complete Milestone 6 acceptance audit and [SECURITY_REMEDIATION_MILESTONE_2A.md](SECURITY_REMEDIATION_MILESTONE_2A.md) for credential rotation and Git history cleanup requirements.
+> **Status:** **READY FOR ACADEMIC DEMONSTRATION & CONTROLLED DEPLOYMENT** — **NOT READY** for untrusted multi-tenant production Docker execution until the `HIGH` deployment controls below are verified in the target environment. See [FINAL_BACKEND_ACCEPTANCE_REPORT.md](FINAL_BACKEND_ACCEPTANCE_REPORT.md) for the complete Milestone 6 acceptance audit, [ESSENTIAL_SECURITY_AUDIT_REPORT.md](ESSENTIAL_SECURITY_AUDIT_REPORT.md) for the essential security audit checklist, and [SECURITY_REMEDIATION_MILESTONE_2A.md](SECURITY_REMEDIATION_MILESTONE_2A.md) for credential rotation and Git history cleanup requirements.
 
 ## Verified Passing (Real Execution — Milestones 2B–6)
 
 | Test Category | Command | Executed | Passed | Failed | Errors | Skipped |
 |---|---|---:|---:|---:|---:|---:|
-| Default unit & controller suite | `.\mvnw.cmd clean test -B` | 265 | 265 | 0 | 0 | 0 |
-| PostgreSQL 18.7 integration suite (`V1`–`V10` Flyway + JPA `validate` + 4-worker `PESSIMISTIC_WRITE` concurrency + rejection isolation + stale-job recovery) | Ephemeral `postgres:18` + `.\mvnw.cmd test -B "-Dgroups=integration" "-Dsurefire.excludedGroups=network,docker"` | 11 | 11 | 0 | 0 | 0 |
+| Default unit & controller suite (post `UG-SEC-001`–`UG-SEC-011` remediation) | `.\mvnw.cmd clean test -B` | 276 | 276 | 0 | 0 | 0 |
+| PostgreSQL 18.7 integration suite (`V1`–`V10` Flyway + JPA `validate` + 4-worker `PESSIMISTIC_WRITE` concurrency + rejection isolation + stale-job recovery + two-user HTTP filter-chain IDOR + 10-thread advisory-lock quota) | Ephemeral `postgres:18` + `.\mvnw.cmd test -B "-Dgroups=integration" "-Dsurefire.excludedGroups=network,docker"` | 13 | 13 | 0 | 0 | 0 |
 | Live Docker API / worker / restart / DB-fail verification | `docker build` + ephemeral `postgres:18` (`ug-m5-net`) | — | PASS | 0 | 0 | 0 |
 | Live Docker 29.5.3 container isolation probe (`--user 65534:65534`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--read-only`, `--tmpfs`, `--ipc=none`, `--memory`/`--memory-swap`, `--cpus`, `--pids-limit`, `--network=none`) | `docker run --rm ...` | 1 | 1 | 0 | 0 | 0 |
 

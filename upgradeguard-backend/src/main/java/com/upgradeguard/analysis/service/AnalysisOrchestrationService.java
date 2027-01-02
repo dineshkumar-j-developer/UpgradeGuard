@@ -92,6 +92,8 @@ public class AnalysisOrchestrationService {
     private final AnalysisPersistenceService persistenceService;
     private final SourceCodeAnalyzer sourceCodeAnalyzer;
     private final ApiUsageAnalyzer apiUsageAnalyzer;
+    private final com.upgradeguard.validation.service.ManagedRepositoryPathResolver managedRepositoryPathResolver;
+    private final com.upgradeguard.validation.service.ValidationQuotaGuard quotaGuard;
 
     public AnalysisOrchestrationService(
             DependencyDiscoveryService dependencyDiscoveryService,
@@ -148,7 +150,6 @@ public class AnalysisOrchestrationService {
         );
     }
 
-    @Autowired
     public AnalysisOrchestrationService(
             DependencyDiscoveryService dependencyDiscoveryService,
             GitHubService gitHubService,
@@ -163,6 +164,42 @@ public class AnalysisOrchestrationService {
             SourceCodeAnalyzer sourceCodeAnalyzer,
             ApiUsageAnalyzer apiUsageAnalyzer
     ) {
+        this(
+                dependencyDiscoveryService,
+                gitHubService,
+                contextGraphApiService,
+                pomVersionUpdater,
+                graphComparisonService,
+                impactSignatureService,
+                contextReductionService,
+                validationRunner,
+                riskAssessor,
+                persistenceService,
+                sourceCodeAnalyzer,
+                apiUsageAnalyzer,
+                new com.upgradeguard.validation.service.ManagedRepositoryPathResolver(
+                        System.getProperty("java.io.tmpdir") + "/upgradeguard-managed-repos"),
+                new com.upgradeguard.validation.service.ValidationQuotaGuard()
+        );
+    }
+
+    @Autowired
+    public AnalysisOrchestrationService(
+            DependencyDiscoveryService dependencyDiscoveryService,
+            GitHubService gitHubService,
+            DependencyContextGraphApiService contextGraphApiService,
+            MavenPomVersionUpdater pomVersionUpdater,
+            GraphComparisonService graphComparisonService,
+            ImpactSignatureService impactSignatureService,
+            ContextReductionService contextReductionService,
+            DockerMavenValidationRunner validationRunner,
+            UpgradeRiskAssessor riskAssessor,
+            AnalysisPersistenceService persistenceService,
+            SourceCodeAnalyzer sourceCodeAnalyzer,
+            ApiUsageAnalyzer apiUsageAnalyzer,
+            com.upgradeguard.validation.service.ManagedRepositoryPathResolver managedRepositoryPathResolver,
+            com.upgradeguard.validation.service.ValidationQuotaGuard quotaGuard
+    ) {
         this.dependencyDiscoveryService = dependencyDiscoveryService;
         this.gitHubService = gitHubService;
         this.contextGraphApiService = contextGraphApiService;
@@ -175,6 +212,8 @@ public class AnalysisOrchestrationService {
         this.persistenceService = persistenceService;
         this.sourceCodeAnalyzer = sourceCodeAnalyzer;
         this.apiUsageAnalyzer = apiUsageAnalyzer;
+        this.managedRepositoryPathResolver = managedRepositoryPathResolver;
+        this.quotaGuard = quotaGuard;
     }
 
     public AnalysisResponse runAnalysis(ValidationRequest request)
@@ -221,9 +260,14 @@ public class AnalysisOrchestrationService {
         ));
 
         List<BuildFileInput> originalInputs = toBuildFileInputs(originalSnapshot.files());
-        Path localRepoPath = (request.localRepositoryPath() != null && !request.localRepositoryPath().isBlank())
-                ? Path.of(request.localRepositoryPath().trim()).toAbsolutePath().normalize()
+        if (quotaGuard != null) {
+            quotaGuard.validateRequest(request);
+        }
+        Path localRepoPath = managedRepositoryPathResolver != null
+                ? managedRepositoryPathResolver.resolveManagedRepository(request.managedRepositoryId())
                 : null;
+        String resolvedRepoPathString = localRepoPath == null ? null : localRepoPath.toString();
+        boolean offline = request.offline() == null || request.offline();
 
         // Stage 2 & 3: Context generation & BEFORE graph resolution (executed ONCE).
         reportStageAndCheckCancel(listener, "ORIGINAL_GRAPH_RESOLUTION", 15);
@@ -237,8 +281,8 @@ public class AnalysisOrchestrationService {
                 request.explicitlyActiveProfiles(),
                 request.explicitlyInactiveProfiles(),
                 request.projectDirectory(),
-                request.offline(),
-                request.localRepositoryPath(),
+                offline,
+                resolvedRepoPathString,
                 request.maxContexts()
         ));
         allDiagnostics.addAll(beforeGraphs.diagnostics());
@@ -289,8 +333,8 @@ public class AnalysisOrchestrationService {
                     request.explicitlyActiveProfiles(),
                     request.explicitlyInactiveProfiles(),
                     request.projectDirectory(),
-                    request.offline(),
-                    request.localRepositoryPath(),
+                    offline,
+                    resolvedRepoPathString,
                     request.maxContexts()
             ));
             allDiagnostics.addAll(afterGraphs.diagnostics());

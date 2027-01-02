@@ -169,20 +169,23 @@ public class GitHubService {
     }
 
 
+    public static final int DEFAULT_MAX_BUILD_FILES = 128;
+    public static final long DEFAULT_MAX_TOTAL_BUILD_FILE_BYTES = 16L * 1024 * 1024;
+
     public List<BuildFileContent> getRepositoryBuildFileContents(
             RepositorySnapshot snapshot,
             List<DetectedDependencyFile> detectedFiles
     ) throws IOException, InterruptedException {
-
-
+        if (detectedFiles.size() > DEFAULT_MAX_BUILD_FILES) {
+            throw new IOException(
+                    "Detected build file count (" + detectedFiles.size()
+                            + ") exceeds maximum limit (" + DEFAULT_MAX_BUILD_FILES + ")."
+            );
+        }
 
         String owner = snapshot.owner();
         String repository = snapshot.repository();
         String commitSha = snapshot.commitSha();
-
-
-
-
 
         List<Callable<BuildFileContent>> tasks =
                 detectedFiles.stream()
@@ -196,14 +199,7 @@ public class GitHubService {
 
                             String content = getCachedBuildFile(cacheKey);
 
-                            if (content != null) {
-
-                                System.out.println(
-                                        "Build file cache hit: " + file.filePath()
-                                );
-
-                            } else {
-
+                            if (content == null) {
                                 content = gitHubClient.getRepositoryFileContent(
                                         owner,
                                         repository,
@@ -212,8 +208,6 @@ public class GitHubService {
                                 );
 
                                 cacheBuildFile(cacheKey, content);
-
-
                             }
 
                             return new BuildFileContent(
@@ -228,6 +222,7 @@ public class GitHubService {
 
         List<BuildFileContent> buildFileContents =
                 new ArrayList<>();
+        long aggregateBytes = 0L;
 
         try (ExecutorService executor =
                      Executors.newFixedThreadPool(6)) {
@@ -238,7 +233,17 @@ public class GitHubService {
             for (Future<BuildFileContent> future : futures) {
 
                 try {
-                    buildFileContents.add(future.get());
+                    BuildFileContent fileContent = future.get();
+                    aggregateBytes += fileContent.content() == null
+                            ? 0L
+                            : fileContent.content().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+                    if (aggregateBytes > DEFAULT_MAX_TOTAL_BUILD_FILE_BYTES) {
+                        throw new IOException(
+                                "Aggregate build file download size exceeded limit ("
+                                        + DEFAULT_MAX_TOTAL_BUILD_FILE_BYTES + " bytes)."
+                        );
+                    }
+                    buildFileContents.add(fileContent);
 
                 } catch (ExecutionException e) {
 

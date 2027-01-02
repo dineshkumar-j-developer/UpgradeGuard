@@ -25,6 +25,7 @@ public class UpgradeRiskAssessmentOrchestrationService {
     private final ImpactSignatureService impactSignatureService;
     private final ValidationOrchestrationService validationOrchestrationService;
     private final UpgradeRiskAssessor riskAssessor;
+    private final com.upgradeguard.validation.service.ManagedRepositoryPathResolver managedRepositoryPathResolver;
 
     public UpgradeRiskAssessmentOrchestrationService(
             GraphComparisonService graphComparisonService,
@@ -32,10 +33,29 @@ public class UpgradeRiskAssessmentOrchestrationService {
             ValidationOrchestrationService validationOrchestrationService,
             UpgradeRiskAssessor riskAssessor
     ) {
+        this(
+                graphComparisonService,
+                impactSignatureService,
+                validationOrchestrationService,
+                riskAssessor,
+                new com.upgradeguard.validation.service.ManagedRepositoryPathResolver(
+                        System.getProperty("java.io.tmpdir") + "/upgradeguard-managed-repos")
+        );
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public UpgradeRiskAssessmentOrchestrationService(
+            GraphComparisonService graphComparisonService,
+            ImpactSignatureService impactSignatureService,
+            ValidationOrchestrationService validationOrchestrationService,
+            UpgradeRiskAssessor riskAssessor,
+            com.upgradeguard.validation.service.ManagedRepositoryPathResolver managedRepositoryPathResolver
+    ) {
         this.graphComparisonService = graphComparisonService;
         this.impactSignatureService = impactSignatureService;
         this.validationOrchestrationService = validationOrchestrationService;
         this.riskAssessor = riskAssessor;
+        this.managedRepositoryPathResolver = managedRepositoryPathResolver;
     }
 
     public UpgradeRiskAssessment assess(ValidationRequest request)
@@ -44,6 +64,9 @@ public class UpgradeRiskAssessmentOrchestrationService {
             throw new IllegalArgumentException("Request body is required.");
         }
 
+        java.nio.file.Path resolvedRepo = managedRepositoryPathResolver.resolveManagedRepository(
+                request.managedRepositoryId()
+        );
         UpgradeSimulationRequest simRequest = new UpgradeSimulationRequest(
                 request.repositoryUrl(),
                 request.buildFiles(),
@@ -54,8 +77,8 @@ public class UpgradeRiskAssessmentOrchestrationService {
                 request.explicitlyActiveProfiles(),
                 request.explicitlyInactiveProfiles(),
                 request.projectDirectory(),
-                request.offline(),
-                request.localRepositoryPath(),
+                request.offline() == null || request.offline(),
+                resolvedRepo == null ? null : resolvedRepo.toString(),
                 request.maxContexts()
         );
 

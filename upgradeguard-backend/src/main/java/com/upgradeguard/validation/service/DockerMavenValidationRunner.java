@@ -122,6 +122,27 @@ public class DockerMavenValidationRunner {
                 );
             }
 
+            if (optionalLocalRepoDir != null) {
+                // Re-verify immediately before container launch to narrow the TOCTOU window (UG-SEC-002).
+                if (Files.isSymbolicLink(optionalLocalRepoDir)
+                        || !Files.isDirectory(optionalLocalRepoDir, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        || !optionalLocalRepoDir.toRealPath().equals(optionalLocalRepoDir.toAbsolutePath().normalize())) {
+                    return new ValidationEvidence(
+                            snapshotKind,
+                            contextSignature.contextId(),
+                            containerName,
+                            ValidationResultStatus.INFRASTRUCTURE_FAILED,
+                            null,
+                            null,
+                            0L,
+                            "",
+                            "",
+                            "Refusing mount: managed repository path changed or became a symbolic link.",
+                            true
+                    );
+                }
+            }
+
             if (onContainerStarted != null) {
                 onContainerStarted.accept(containerName);
             }

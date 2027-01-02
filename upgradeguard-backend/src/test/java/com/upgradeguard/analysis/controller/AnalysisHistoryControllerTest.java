@@ -102,9 +102,9 @@ class AnalysisHistoryControllerTest {
         mockMvc.perform(delete("/api/analysis/an-1"))
                 .andExpect(status().isNoContent());
 
-        verify(persistenceService, never()).findHistory(any(), any(), any(), any(), anyInt(), anyInt(), anyString(), anyString());
-        verify(persistenceService, never()).getByAnalysisId(anyString());
-        verify(persistenceService, never()).deleteByAnalysisId(anyString());
+        verify(persistenceService).findHistoryForOwner(eq(USER_A_ID), any(), any(), any(), any(), anyInt(), anyInt(), anyString(), anyString());
+        verify(persistenceService).getByAnalysisIdForOwner(USER_A_ID, "an-1");
+        verify(persistenceService).deleteByAnalysisIdForOwner(USER_A_ID, "an-1");
     }
 
     @Test

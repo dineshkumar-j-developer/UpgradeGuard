@@ -38,16 +38,20 @@ class AuthAndOwnershipIntegrationTest {
                 "127.0.0.1"
         );
 
-        IssuedSession rotated = authService.refresh(initial.rawRefreshToken(), null, null);
+        // Missing Origin/Referer must be rejected (UG-SEC-006)
+        assertThrows(com.upgradeguard.common.exception.ForbiddenException.class,
+                () -> authService.refresh(initial.rawRefreshToken(), null, null));
+
+        IssuedSession rotated = authService.refresh(initial.rawRefreshToken(), "http://localhost:5173", null);
         assertNotEquals(initial.rawRefreshToken(), rotated.rawRefreshToken());
 
         // Presenting the already-rotated token must trigger reuse detection and revoke the family
         assertThrows(UnauthorizedException.class,
-                () -> authService.refresh(initial.rawRefreshToken(), null, null));
+                () -> authService.refresh(initial.rawRefreshToken(), "http://localhost:5173", null));
 
         // The valid rotated token from the same family must now also be revoked
         assertThrows(UnauthorizedException.class,
-                () -> authService.refresh(rotated.rawRefreshToken(), null, null));
+                () -> authService.refresh(rotated.rawRefreshToken(), "http://localhost:5173", null));
 
         boolean reuseAudited = auditEventRepository.findAll().stream()
                 .anyMatch(e -> "REFRESH_TOKEN_REUSE_DETECTED".equals(e.getEventType())

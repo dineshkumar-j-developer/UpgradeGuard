@@ -2,6 +2,8 @@ package com.upgradeguard.validation.service;
 
 import com.upgradeguard.validation.dto.ValidationResourceLimits;
 import com.upgradeguard.validation.dto.ValidationStage;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
@@ -15,7 +17,8 @@ import java.util.regex.Pattern;
 /**
  * Constructs hardened, non-root, resource-limited {@code docker run} commands for
  * isolated Maven validation. Never mounts the Docker socket, never uses host
- * networking, never runs privileged, and rejects unsafe profile/property inputs.
+ * networking or unrestricted bridge networking, never runs privileged, and rejects
+ * unsafe profile/property/resource/mount inputs.
  */
 @Component
 public class DockerValidationCommandBuilder {
@@ -27,8 +30,34 @@ public class DockerValidationCommandBuilder {
     private static final Set<String> FORBIDDEN_MOUNT_SUBSTRINGS = Set.of(
             "docker.sock",
             "podman.sock",
-            "containerd.sock"
+            "containerd.sock",
+            "crio.sock"
     );
+
+    private final EgressPolicyValidator egressPolicyValidator;
+    private final ValidationQuotaGuard quotaGuard;
+    private final String seccompProfilePath;
+    private final String appArmorProfile;
+    private final String dockerRuntime;
+
+    public DockerValidationCommandBuilder() {
+        this(new EgressPolicyValidator(false, "", "", ""), new ValidationQuotaGuard(), "", "", "");
+    }
+
+    @Autowired
+    public DockerValidationCommandBuilder(
+            EgressPolicyValidator egressPolicyValidator,
+            ValidationQuotaGuard quotaGuard,
+            @Value("${upgradeguard.validation.seccomp-profile-path:}") String seccompProfilePath,
+            @Value("${upgradeguard.validation.apparmor-profile:}") String appArmorProfile,
+            @Value("${upgradeguard.validation.docker-runtime:}") String dockerRuntime
+    ) {
+        this.egressPolicyValidator = egressPolicyValidator;
+        this.quotaGuard = quotaGuard;
+        this.seccompProfilePath = seccompProfilePath == null ? "" : seccompProfilePath.trim();
+        this.appArmorProfile = appArmorProfile == null ? "" : appArmorProfile.trim();
+        this.dockerRuntime = dockerRuntime == null ? "" : dockerRuntime.trim();
+    }
 
     public String selectImageForJdk(String jdkVersion) {
         if (jdkVersion == null || jdkVersion.isBlank()) {
@@ -59,13 +88,14 @@ public class DockerValidationCommandBuilder {
         validateSafeToken(containerName, "containerName");
         validateResource(limits.cpus(), "cpus");
         validateResource(limits.memory(), "memory");
+        quotaGuard.validateLimits(limits);
         validateSafeMountPath(readOnlySnapshotDir, "readOnlySnapshotDir");
         validateSafeMountPath(writableWorkDir, "writableWorkDir");
         if (optionalLocalRepoDir != null) {
             validateSafeMountPath(optionalLocalRepoDir, "optionalLocalRepoDir");
         }
 
-        String networkMode = Boolean.TRUE.equals(limits.allowNetwork()) ? "bridge" : "none";
+        String networkMode = egressPolicyValidator.resolveDockerNetworkMode(Boolean.TRUE.equals(limits.allowNetwork()));
         String image = selectImageForJdk(jdkVersion);
 
         List<String> cmd = new ArrayList<>();
@@ -74,6 +104,10 @@ public class DockerValidationCommandBuilder {
         cmd.add("--rm");
         cmd.add("--name");
         cmd.add(containerName);
+        if (!dockerRuntime.isBlank()) {
+            validateSafeToken(dockerRuntime, "dockerRuntime");
+            cmd.add("--runtime=" + dockerRuntime);
+        }
         // Ownership/orphan-cleanup labels.
         cmd.add("--label");
         cmd.add("com.upgradeguard.managed=true");
@@ -82,16 +116,32 @@ public class DockerValidationCommandBuilder {
         cmd.add("65534:65534");
         cmd.add("--cap-drop=ALL");
         cmd.add("--security-opt=no-new-privileges");
+        if (!seccompProfilePath.isBlank()) {
+            validateSafeMountPath(Path.of(seccompProfilePath), "seccompProfilePath");
+            cmd.add("--security-opt=seccomp=" + seccompProfilePath);
+        }
+        if (!appArmorProfile.isBlank()) {
+            validateSafeToken(appArmorProfile, "appArmorProfile");
+            cmd.add("--security-opt=apparmor=" + appArmorProfile);
+        }
         cmd.add("--read-only");
         cmd.add("--tmpfs");
         cmd.add("/tmp:rw,noexec,nosuid,size=256m");
         cmd.add("--ipc=none");
+        // Ulimits to reduce fork-bomb, descriptor exhaustion, and core-dump leakage.
+        int effectivePids = limits.pidsLimit() == null ? 256 : limits.pidsLimit();
+        cmd.add("--ulimit");
+        cmd.add("core=0:0");
+        cmd.add("--ulimit");
+        cmd.add("nofile=1024:1024");
+        cmd.add("--ulimit");
+        cmd.add("nproc=" + effectivePids + ":" + effectivePids);
         // Resource limits (pin memory-swap to memory to prevent swap bypass).
         cmd.add("--cpus=" + limits.cpus());
         cmd.add("--memory=" + limits.memory());
         cmd.add("--memory-swap=" + limits.memory());
-        cmd.add("--pids-limit=" + limits.pidsLimit());
-        // Controlled network access (never host networking).
+        cmd.add("--pids-limit=" + effectivePids);
+        // Controlled network access (never host networking or raw bridge).
         cmd.add("--network=" + networkMode);
         // Read-only original/staged snapshot + isolated writable workspace.
         cmd.add("-v");
@@ -107,6 +157,15 @@ public class DockerValidationCommandBuilder {
         // Minimal clean environment with no secrets.
         cmd.add("-e");
         cmd.add("HOME=/tmp");
+        if (Boolean.TRUE.equals(limits.allowNetwork()) && !egressPolicyValidator.getEgressProxyUrl().isBlank()) {
+            String proxy = egressPolicyValidator.getEgressProxyUrl();
+            cmd.add("-e");
+            cmd.add("HTTP_PROXY=" + proxy);
+            cmd.add("-e");
+            cmd.add("HTTPS_PROXY=" + proxy);
+            cmd.add("-e");
+            cmd.add("NO_PROXY=");
+        }
         cmd.add(image);
 
         // Copy read-only snapshot into writable workspace inside container, then run Maven.
@@ -229,7 +288,9 @@ public class DockerValidationCommandBuilder {
                 || "/proc".equals(rootRelative) || rootRelative.startsWith("/proc/")
                 || "/sys".equals(rootRelative) || rootRelative.startsWith("/sys/")
                 || "/root".equals(rootRelative) || rootRelative.startsWith("/root/")
-                || "/var/run".equals(rootRelative) || rootRelative.startsWith("/var/run/")) {
+                || "/var/run".equals(rootRelative) || rootRelative.startsWith("/var/run/")
+                || "/dev".equals(rootRelative) || rootRelative.startsWith("/dev/")
+                || "/run".equals(rootRelative) || rootRelative.startsWith("/run/")) {
             throw new IllegalArgumentException(
                     "Refusing unsafe host directory mount for " + fieldName + ": " + normalized
             );

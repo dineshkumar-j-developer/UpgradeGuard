@@ -1,0 +1,10 @@
+# Production profile security overrides (UG-SEC-003, UG-SEC-005, UG-SEC-006, UG-SEC-007)
+upgradeguard:
+  validation:
+    enabled: false
+    allow-online: false
+  auth:
+    cookie-secure: ${AUTH_COOKIE_SECURE:true}
+    csrf-require-origin: ${AUTH_CSRF_REQUIRE_ORIGIN:true}
+    rate-limit-fail-closed: true
+    rate-limit-max-keys: ${AUTH_RATE_LIMIT_MAX_KEYS:50000}

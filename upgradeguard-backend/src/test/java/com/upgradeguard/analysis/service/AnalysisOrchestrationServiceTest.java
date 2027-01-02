@@ -86,7 +86,7 @@ class AnalysisOrchestrationServiceTest {
                 List.of(new UpgradeProposalInput("com.test", "lib", "2.0", null, null, null, null)),
                 List.of("17", "21"),
                 null, null, null, null, null,
-                true, localRepo.toString(), 5,
+                true, localRepo.getFileName().toString(), 5,
                 null, null
         ));
 
@@ -131,7 +131,7 @@ class AnalysisOrchestrationServiceTest {
                 null, List.of(new BuildFileInput("pom.xml", pom)),
                 List.of(new UpgradeProposalInput("com.test", "lib", "2.0", null, null, null, null)),
                 null, null, null, null, null, null,
-                true, localRepo.toString(), 5, null, null
+                true, localRepo.getFileName().toString(), 5, null, null
         ));
 
         assertEquals(AnalysisOverallStatus.PARTIALLY_COMPLETED, infraRes.overallStatus());
@@ -150,7 +150,7 @@ class AnalysisOrchestrationServiceTest {
                 null, List.of(new BuildFileInput("pom.xml", pom)),
                 List.of(new UpgradeProposalInput("com.test", "lib", "2.0", null, null, null, null)),
                 null, null, null, null, null, null,
-                true, localRepo.toString(), 5, null, null
+                true, localRepo.getFileName().toString(), 5, null, null
         ));
 
         assertEquals(AnalysisOverallStatus.PARTIALLY_COMPLETED, timeoutRes.overallStatus());
@@ -181,7 +181,7 @@ class AnalysisOrchestrationServiceTest {
                 null, List.of(new BuildFileInput("pom.xml", pom)),
                 List.of(new UpgradeProposalInput("com.missing", "nope", "2.0", null, null, null, null)),
                 null, null, null, null, null, null,
-                true, localRepo.toString(), 5, null, null
+                true, localRepo.getFileName().toString(), 5, null, null
         ));
         assertEquals(AnalysisOverallStatus.FAILED, missingTarget.overallStatus());
 
@@ -189,7 +189,7 @@ class AnalysisOrchestrationServiceTest {
                 null, List.of(new BuildFileInput("pom.xml", pom)),
                 List.of(new UpgradeProposalInput("com.test", "lib", "9.9", null, null, null, null)),
                 null, null, null, null, null, null,
-                true, localRepo.toString(), 5, null, null
+                true, localRepo.getFileName().toString(), 5, null, null
         ));
         assertEquals(AnalysisOverallStatus.PARTIALLY_COMPLETED, missingArtifact.overallStatus());
         assertEquals(RiskCategory.INSUFFICIENT_EVIDENCE, missingArtifact.riskAssessment().riskCategory());
@@ -246,7 +246,7 @@ class AnalysisOrchestrationServiceTest {
                 List.of(new UpgradeProposalInput("com.test", "apilib", "2.0", null, null, null, null)),
                 null, null, null, null, null,
                 projectDir.toString(),
-                true, localRepo.toString(), 5,
+                true, localRepo.getFileName().toString(), 5,
                 null, null
         ));
 
@@ -283,7 +283,9 @@ class AnalysisOrchestrationServiceTest {
                 null,
                 new com.upgradeguard.impact.analyzer.SourceCodeAnalyzer(),
                 new com.upgradeguard.impact.analyzer.ApiUsageAnalyzer(
-                        new com.upgradeguard.impact.analyzer.JarApiMetadataExtractor())
+                        new com.upgradeguard.impact.analyzer.JarApiMetadataExtractor()),
+                new com.upgradeguard.validation.service.ManagedRepositoryPathResolver(localRepo.getParent().toString()),
+                new com.upgradeguard.validation.service.ValidationQuotaGuard()
         );
     }
 
@@ -355,7 +357,10 @@ class AnalysisOrchestrationServiceTest {
         );
         return new AnalysisOrchestrationService(
                 null, null, apiService, updater, comparisonService,
-                signatureService, reductionService, runner, new UpgradeRiskAssessor()
+                signatureService, reductionService, runner, new UpgradeRiskAssessor(),
+                null, null, null,
+                new com.upgradeguard.validation.service.ManagedRepositoryPathResolver(localRepo.getParent().toString()),
+                new com.upgradeguard.validation.service.ValidationQuotaGuard()
         );
     }
 

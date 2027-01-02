@@ -86,7 +86,11 @@ class ValidationControllerTest {
                 stubExecutor, new DockerValidationCommandBuilder(), new ValidationResultClassifier()
         );
         ValidationOrchestrationService service =
-                new ValidationOrchestrationService(null, reductionService, updater, runner);
+                new ValidationOrchestrationService(
+                        null, reductionService, updater, runner,
+                        new com.upgradeguard.validation.service.ManagedRepositoryPathResolver(localRepo.getParent().toString()),
+                        new com.upgradeguard.validation.service.ValidationQuotaGuard()
+                );
 
         mockMvc = MockMvcBuilders.standaloneSetup(new ValidationController(service))
                 .setControllerAdvice(new GlobalExceptionHandler())
@@ -108,7 +112,7 @@ class ValidationControllerTest {
                     """.formatted(v));
         }
 
-        String escapedRepo = localRepo.toString().replace("\\", "\\\\");
+        String repoId = localRepo.getFileName().toString();
         String body = """
                 {
                   "buildFiles": [
@@ -125,20 +129,32 @@ class ValidationControllerTest {
                     }
                   ],
                   "offline": true,
-                  "localRepositoryPath": "%s",
+                  "managedRepositoryId": "%s",
                   "stages": ["DEPENDENCY_RESOLUTION", "COMPILE", "TEST"]
                 }
-                """.formatted(escapedRepo);
+                """.formatted(repoId);
 
-        mockMvc.perform(post("/api/validation/run")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.overallStatus").value("COMPLETED"))
-                .andExpect(jsonPath("$.summary.passedRepresentatives").value(1))
-                .andExpect(jsonPath("$.representatives[0].original.status").value("PASSED"))
-                .andExpect(jsonPath("$.representatives[0].upgraded.status").value("PASSED"))
-                .andExpect(jsonPath("$.contextTraces[0].overallOutcome").value("PASSED"));
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        new com.upgradeguard.security.AuthenticatedUser(
+                                java.util.UUID.fromString("00000000-0000-0000-0000-0000000000a1"),
+                                "u@example.com", "h", "U", "USER", true
+                        ), null, java.util.List.of()
+                )
+        );
+        try {
+            mockMvc.perform(post("/api/validation/run")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.overallStatus").value("COMPLETED"))
+                    .andExpect(jsonPath("$.summary.passedRepresentatives").value(1))
+                    .andExpect(jsonPath("$.representatives[0].original.status").value("PASSED"))
+                    .andExpect(jsonPath("$.representatives[0].upgraded.status").value("PASSED"))
+                    .andExpect(jsonPath("$.contextTraces[0].overallOutcome").value("PASSED"));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
     }
 
     @Test

@@ -11,9 +11,15 @@
 See [`.env.example`](../.env.example) for the complete list. Required in production:
 - `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`
 - `JWT_SIGNING_SECRET` (minimum 32 random bytes)
+- `JWT_KEY_ID` (active signing key ID, default `v1`) and optional `JWT_PREVIOUS_SECRETS` (`kid1=secret1,kid2=secret2`) for rotation
+- `JWT_ISSUER` (default `upgradeguard`) and `JWT_AUDIENCE` (default `upgradeguard-api`)
 - `GITHUB_TOKEN_ENCRYPTION_KEY` (Base64-encoded 32-byte key)
+- `GITHUB_TOKEN_ENCRYPTION_KEY_ID` (active encryption key ID, default `k1`) and optional `GITHUB_TOKEN_ENCRYPTION_PREVIOUS_KEYS` (`k0=<b64>`) for rotation
 - `CORS_ALLOWED_ORIGINS` (explicit allowed frontend origins)
-- `AUTH_COOKIE_SECURE=true` (when served over HTTPS)
+- `AUTH_COOKIE_SECURE=true` (default in `prod` profile; startup fails if `false` in `prod`/`production`)
+- `AUTH_CSRF_REQUIRE_ORIGIN=true` (default `true`; rejects cookie-authenticated refresh/logout requests with missing or untrusted `Origin`/`Referer`)
+- `AUTH_TRUSTED_PROXIES` (comma-separated reverse-proxy IPs trusted for `X-Forwarded-For` client IP resolution)
+- `AUTH_RATE_LIMIT_MAX_KEYS` (default `10000`, `50000` in `prod`) and `AUTH_RATE_LIMIT_FAIL_CLOSED=true`
 
 ## Database Migrations
 

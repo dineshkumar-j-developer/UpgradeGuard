@@ -25,6 +25,10 @@ public interface AnalysisJobRepository extends JpaRepository<AnalysisJobEntity, 
 
     Page<AnalysisJobEntity> findByOwnerUserIdOrderByCreatedAtDesc(UUID ownerUserId, Pageable pageable);
 
+    long countByOwnerUserIdAndStatusIn(UUID ownerUserId, List<AnalysisJobStatus> statuses);
+
+    long countByStatusIn(List<AnalysisJobStatus> statuses);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT j FROM AnalysisJobEntity j WHERE j.status = 'QUEUED' ORDER BY j.createdAt ASC")
     List<AnalysisJobEntity> findQueuedForClaim(Pageable pageable);

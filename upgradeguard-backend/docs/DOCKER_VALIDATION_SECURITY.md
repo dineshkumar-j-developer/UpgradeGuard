@@ -16,9 +16,12 @@ Untrusted Maven projects may contain malicious plugins, scripts, build propertie
 - Read-only root filesystem: `--read-only`.
 - Restricted writable temp directory: `--tmpfs /tmp:rw,noexec,nosuid,size=256m`.
 - IPC isolation: `--ipc=none`.
+- Ulimits: `--ulimit core=0:0 --ulimit nofile=1024:1024 --ulimit nproc=<pidsLimit>:<pidsLimit>`.
+- Optional deployment-configured hardening: `--security-opt=seccomp=<path>` (`src/main/resources/security/docker-seccomp-maven.json` baseline provided), `--security-opt=apparmor=<profile>`, and `--runtime=<runtime>` (e.g., `runsc` for gVisor).
 - No privileged mode (`--privileged` never emitted).
-- No Docker/Podman/containerd socket mounts (`validateSafeMountPath` rejects `docker.sock`, `podman.sock`, `containerd.sock`, `/`, `/etc`, `/proc`, `/sys`, `/root`, `/var/run`).
+- No Docker/Podman/containerd/CRI-O socket mounts (`ManagedRepositoryPathResolver` and `validateSafeMountPath` reject `docker.sock`, `podman.sock`, `containerd.sock`, `crio.sock`, `/`, `/etc`, `/proc`, `/sys`, `/root`, `/var/run`, `/dev`, `/run`).
 - No host networking (`--network=host` never emitted).
+- No arbitrary user-controlled host paths in `ValidationRequest`: replaced with opaque `managedRepositoryId` resolved via canonical `toRealPath()` containment inside `upgradeguard.validation.managed-repositories-root` with symlink rejection (UG-SEC-002).
 - Managed orphan-tracking label: `--label com.upgradeguard.managed=true`.
 - Ephemeral containers: `--rm` plus explicit `docker rm -f` on timeout, cancellation, or startup failure.
 
@@ -33,8 +36,10 @@ Configured via `ValidationResourceLimits`:
 
 ## Network Isolation Strategy
 
-- **Offline mode (`allowNetwork = false`)**: `--network=none` and Maven `-o`. Zero outbound network access.
-- **Online mode (`allowNetwork = true`)**: `--network=bridge` with no published host ports. Trade-off: allows Maven dependency downloads, so deployments running untrusted online builds should enforce egress firewalls to block RFC1918/internal services and cloud metadata endpoints (`169.254.169.254`).
+- **Offline mode (`allowNetwork = false`, secure default)**: `--network=none` and Maven `-o`. Zero outbound network access.
+- **Online mode (`allowNetwork = true`)**: Unrestricted `--network=bridge` is **rejected** by `EgressPolicyValidator`. Online mode requires `upgradeguard.validation.allow-online=true` and a dedicated isolated egress network (`upgradeguard.validation.egress-network`) with optional `upgradeguard.validation.egress-proxy-url` and explicit host allowlist (`upgradeguard.validation.egress-allowed-hosts`).
+- **SSRF / Egress destination validation**: `EgressPolicyValidator` blocks loopback, RFC1918 private ranges, CGNAT (`100.64.0.0/10`), link-local, cloud metadata (`169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`), multicast, unspecified, IPv4-mapped IPv6, and alternate numeric/octal/hex IP encodings. All resolved DNS records are checked to mitigate DNS rebinding.
+- **Infrastructure requirement**: Host-level firewall / egress proxy / Kubernetes `NetworkPolicy` enforcement is still required at deployment time for container-originated traffic.
 
 ## Filesystem & Input Safety
 

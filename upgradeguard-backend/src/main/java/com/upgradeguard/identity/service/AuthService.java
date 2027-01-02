@@ -38,6 +38,7 @@ public class AuthService {
     private final AuthRateLimiter rateLimiter;
     private final CorsConfig corsConfig;
     private final long refreshTokenTtlSeconds;
+    private final boolean csrfRequireOrigin;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AuthService(
@@ -50,6 +51,22 @@ public class AuthService {
             CorsConfig corsConfig,
             @Value("${upgradeguard.auth.refresh-token-ttl-seconds:604800}") long refreshTokenTtlSeconds
     ) {
+        this(userRepository, refreshTokenRepository, auditEventRepository, passwordEncoder,
+                jwtService, rateLimiter, corsConfig, refreshTokenTtlSeconds, true);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AuthService(
+            UserRepository userRepository,
+            RefreshTokenRepository refreshTokenRepository,
+            AuditEventRepository auditEventRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            AuthRateLimiter rateLimiter,
+            CorsConfig corsConfig,
+            @Value("${upgradeguard.auth.refresh-token-ttl-seconds:604800}") long refreshTokenTtlSeconds,
+            @Value("${upgradeguard.auth.csrf-require-origin:true}") boolean csrfRequireOrigin
+    ) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.auditEventRepository = auditEventRepository;
@@ -58,6 +75,7 @@ public class AuthService {
         this.rateLimiter = rateLimiter;
         this.corsConfig = corsConfig;
         this.refreshTokenTtlSeconds = refreshTokenTtlSeconds;
+        this.csrfRequireOrigin = csrfRequireOrigin;
     }
 
     @Transactional
@@ -183,9 +201,12 @@ public class AuthService {
     public void validateCsrfOrigin(String originHeader, String refererHeader) {
         String candidate = (originHeader != null && !originHeader.isBlank()) ? originHeader : refererHeader;
         if (candidate == null || candidate.isBlank()) {
+            if (csrfRequireOrigin) {
+                throw new ForbiddenException("Origin or Referer header is required for cookie-authenticated requests.");
+            }
             return;
         }
-        String normalizedOrigin = extractOrigin(candidate);
+        String normalizedOrigin = extractOrigin(candidate.trim());
         if (!corsConfig.getAllowedOrigins().contains(normalizedOrigin)) {
             throw new ForbiddenException("Cross-origin request rejected.");
         }
@@ -233,8 +254,17 @@ public class AuthService {
     private String extractOrigin(String url) {
         try {
             URI uri = URI.create(url);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme == null || host == null || host.isBlank()
+                    || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
+                throw new ForbiddenException("Invalid request origin.");
+            }
             int port = uri.getPort();
-            return uri.getScheme() + "://" + uri.getHost() + (port > 0 ? ":" + port : "");
+            return scheme.toLowerCase(java.util.Locale.ROOT)
+                    + "://"
+                    + host.toLowerCase(java.util.Locale.ROOT)
+                    + (port > 0 ? ":" + port : "");
         } catch (IllegalArgumentException ex) {
             throw new ForbiddenException("Invalid request origin.");
         }
