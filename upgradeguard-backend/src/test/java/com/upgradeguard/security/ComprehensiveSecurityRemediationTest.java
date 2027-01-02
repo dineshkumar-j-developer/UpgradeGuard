@@ -64,8 +64,8 @@ import static org.mockito.Mockito.*;
  */
 class ComprehensiveSecurityRemediationTest {
 
-    private static final String SECRET_V1 = "0123456789abcdef0123456789abcdef-v1";
-    private static final String SECRET_V2 = "fedcba9876543210fedcba9876543210-v2";
+    private static final String SECRET_V1 = "test-jwt-signing-value-one-not-a-real-key";
+    private static final String SECRET_V2 = "test-jwt-signing-value-two-not-a-real-key";
     private static final String ENC_KEY_1 = Base64.getEncoder().encodeToString(
             "11111111111111111111111111111111".getBytes(StandardCharsets.UTF_8));
     private static final String ENC_KEY_2 = Base64.getEncoder().encodeToString(
@@ -409,29 +409,29 @@ class ComprehensiveSecurityRemediationTest {
     @Test
     void ugSec011_shouldSupportVersionedEncryptionLegacyDecryptAndRotation() throws Exception {
         TokenEncryptionService svc1 = new TokenEncryptionService(ENC_KEY_1, "k1", "");
-        String v1Ciphertext = svc1.encrypt("ghu_secret_token_123");
+        String v1Ciphertext = svc1.encrypt("sample-plaintext-value-one");
         assertTrue(v1Ciphertext.startsWith("v1:k1:"));
-        assertEquals("ghu_secret_token_123", svc1.decrypt(v1Ciphertext));
+        assertEquals("sample-plaintext-value-one", svc1.decrypt(v1Ciphertext));
         assertFalse(svc1.needsRotation(v1Ciphertext));
 
         // Rotate active key to k2 while keeping k1 as previous key
         TokenEncryptionService svc2 = new TokenEncryptionService(ENC_KEY_2, "k2", "k1=" + ENC_KEY_1);
         assertTrue(svc2.needsRotation(v1Ciphertext));
-        assertEquals("ghu_secret_token_123", svc2.decrypt(v1Ciphertext));
+        assertEquals("sample-plaintext-value-one", svc2.decrypt(v1Ciphertext));
 
         String v2Ciphertext = svc2.rotateToActiveKey(v1Ciphertext);
         assertTrue(v2Ciphertext.startsWith("v1:k2:"));
         assertFalse(svc2.needsRotation(v2Ciphertext));
-        assertEquals("ghu_secret_token_123", svc2.decrypt(v2Ciphertext));
+        assertEquals("sample-plaintext-value-one", svc2.decrypt(v2Ciphertext));
 
         // Re-labeling keyId fails GCM AAD verification
         String relabeled = v1Ciphertext.replace("v1:k1:", "v1:k2:");
         assertThrows(IllegalStateException.class, () -> svc2.decrypt(relabeled));
 
         // Legacy unversioned Base64 ciphertext encrypted with k1 remains decryptable
-        String legacy = encryptLegacyAesGcm(ENC_KEY_1, "ghu_legacy_456");
+        String legacy = encryptLegacyAesGcm(ENC_KEY_1, "sample-legacy-value-two");
         assertTrue(svc2.needsRotation(legacy));
-        assertEquals("ghu_legacy_456", svc2.decrypt(legacy));
+        assertEquals("sample-legacy-value-two", svc2.decrypt(legacy));
     }
 
     private static String encryptLegacyAesGcm(String keyB64, String plaintext) throws Exception {
