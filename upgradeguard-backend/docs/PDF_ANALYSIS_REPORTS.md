@@ -18,6 +18,13 @@ Every generated A4 PDF includes:
 6. **Source-Code & API Compatibility** (status, confirmed/potential/compatible/unresolved/insufficient counts, affected classes/members/source files/line numbers).
 7. **Persisted Impact Findings** (dimension, code, risk, confidence, summary).
 8. **Docker Validation Results** (validation counts, explicit notice when validation was skipped/unavailable).
+
+## Milestone 4 Reliability Hardening & Remaining Limitations
+
+- `AnalysisPdfReportGenerator` iterates by Unicode code point (preventing double `?` replacement on surrogate-pair emojis), omits soft-hyphen formatting code points (`U+00AD`), and guards against `null` entries inside upgrade, stage, API finding, persisted finding, and diagnostic lists.
+- Large lists are capped at `MAX_LIST_ITEMS = 200` (50 for diagnostics) with explicit truncation notices; long tokens are hard-wrapped so text does not clip off the page.
+- `GET /api/v1/analyses/{analysisId}/report/pdf` enforces authenticated ownership (`401` unauthenticated, `404` cross-user) and rejects `FAILED` analyses (`400`).
+- **Remaining limitation**: Standard Helvetica WinAnsi font renders non-Latin scripts and emojis as `?`; embedding a custom TTF Unicode font is deferred.
 9. **Risk Assessment & Evidence** (category, score, contributing factors, unverified areas).
 10. **Limitations & Disclaimers** (compatibility disclaimer and diagnostics).
 11. Repeating headers (pages 2+), footers, and `Page X of Y` numbering.

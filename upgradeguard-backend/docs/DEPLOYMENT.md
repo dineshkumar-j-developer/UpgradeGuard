@@ -36,9 +36,21 @@ The runtime image runs as non-root user `upgradeguard` with a `/actuator/health`
 
 ## Health Checks
 
-- `GET /actuator/health` — public liveness/readiness probe (`show-details: never` so internal DB/host details are never leaked).
-- `GET /actuator/info` — public info endpoint.
+- `GET /actuator/health` (and `/actuator/health/**`) — public liveness/readiness probe (`show-details: never` so internal DB/host details are never leaked).
+- `GET /actuator/info` — exposed by Actuator, **requires authentication** under `SecurityConfig` (`401` when unauthenticated).
+- The `Dockerfile` `HEALTHCHECK` curls `http://localhost:${PORT:-8080}/actuator/health` for API containers. When running with `SPRING_PROFILES_ACTIVE=worker` (`spring.main.web-application-type: none`), the healthcheck verifies the JVM PID 1 process is alive instead of probing an HTTP port.
+
+## Docker Validation Security & Network Egress
+
+- `upgradeguard.validation.enabled` defaults to `false` (ADR-006 security gate). Do **not** enable untrusted multi-tenant validation without target-environment isolation verification.
+- When `allowNetwork = true` is used for online Maven validation, **host-level egress firewalling is required** (Docker network policy, iptables/nftables, or Kubernetes `NetworkPolicy`) to block RFC1918 private networks, loopback (`127.0.0.0/8`), link-local (`169.254.0.0/16`), and cloud metadata endpoints (`169.254.169.254`). Application-level Docker flags alone do not block private egress when networking is enabled.
 
 ## Graceful Shutdown
 
-`AnalysisJobWorker` shuts down its poller and waits up to 30s for running jobs to finish during `@PreDestroy`. Any jobs left `RUNNING` after an abrupt crash are automatically recovered once their heartbeat lease (`WORKER_LEASE_SECONDS`) expires.
+`AnalysisJobWorker` shuts down its poller and waits up to 30s for running jobs to finish during `@PreDestroy`. Any jobs left `RUNNING` after an abrupt crash are automatically recovered once their heartbeat lease (`WORKER_LEASE_SECONDS`) expires. Executor rejections release only the single affected job back to `QUEUED` without consuming a retry.
+
+## Troubleshooting
+
+- **Missing/weak `JWT_SIGNING_SECRET`**: Must be at least 32 bytes; `JwtService` refuses to issue or validate tokens otherwise.
+- **Database connection failure**: Flyway and Hibernate (`ddl-auto: validate`) run at startup; if PostgreSQL is unreachable or schema validation fails, the process exits non-zero rather than serving a misleading healthy state.
+- **Worker container shows unhealthy**: Ensure `SPRING_PROFILES_ACTIVE=worker` is passed as an environment variable (not only a CLI flag) so the container `HEALTHCHECK` detects worker mode.

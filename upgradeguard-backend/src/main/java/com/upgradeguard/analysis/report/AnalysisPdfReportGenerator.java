@@ -197,6 +197,9 @@ public class AnalysisPdfReportGenerator {
             int limit = Math.min(upgrades.size(), MAX_LIST_ITEMS);
             for (int i = 0; i < limit; i++) {
                 AppliedUpgradeResponse u = upgrades.get(i);
+                if (u == null) {
+                    continue;
+                }
                 String line = safe(u.groupId()) + ":" + safe(u.artifactId())
                         + "  " + safe(u.previousVersion()) + " -> " + safe(u.updatedVersion() != null ? u.updatedVersion() : u.targetVersion())
                         + "  [" + (u.status() == null ? "UNKNOWN" : u.status().name()) + "]";
@@ -227,6 +230,9 @@ public class AnalysisPdfReportGenerator {
             c.space(4);
             c.drawSubHeading("Pipeline Stage Executions");
             for (StageExecutionRecord st : analysis.stageExecutions()) {
+                if (st == null) {
+                    continue;
+                }
                 c.drawBullet(safe(st.stage()) + " [" + (st.status() == null ? "UNKNOWN" : st.status().name())
                         + ", " + st.durationMs() + " ms] - " + safe(st.detail()));
             }
@@ -255,6 +261,9 @@ public class AnalysisPdfReportGenerator {
             int limit = Math.min(api.findings().size(), MAX_LIST_ITEMS);
             for (int i = 0; i < limit; i++) {
                 ApiCompatibilityFinding f = api.findings().get(i);
+                if (f == null) {
+                    continue;
+                }
                 String loc = f.sourceFile() == null ? "" : " (" + f.sourceFile()
                         + (f.lineNumber() != null && f.lineNumber() > 0 ? ":" + f.lineNumber() : "") + ")";
                 String line = "[" + f.compatibilityStatus() + " | " + f.confidenceLevel() + "] "
@@ -283,6 +292,9 @@ public class AnalysisPdfReportGenerator {
         int limit = Math.min(findings.size(), MAX_LIST_ITEMS);
         for (int i = 0; i < limit; i++) {
             ImpactFindingDto f = findings.get(i);
+            if (f == null) {
+                continue;
+            }
             String line = "[" + safe(f.dimension()) + " | " + safe(f.findingCode())
                     + " | " + safe(f.riskCategory()) + " | " + safe(f.confidenceLevel()) + "] "
                     + safe(f.moduleSourceFile()) + " - " + safe(f.summary());
@@ -359,6 +371,9 @@ public class AnalysisPdfReportGenerator {
             int limit = Math.min(analysis.diagnostics().size(), 50);
             for (int i = 0; i < limit; i++) {
                 DiagnosticResponse d = analysis.diagnostics().get(i);
+                if (d == null) {
+                    continue;
+                }
                 c.drawBullet("[" + safe(d.severity()) + "] " + safe(d.sourceFile()) + ": " + safe(d.message()));
             }
             if (analysis.diagnostics().size() > limit) {
@@ -431,18 +446,21 @@ public class AnalysisPdfReportGenerator {
         }
         String redacted = DependencyContextGraphApiService.sanitize(raw);
         StringBuilder sb = new StringBuilder(redacted.length());
-        for (int i = 0; i < redacted.length(); i++) {
-            char ch = redacted.charAt(i);
-            if (ch == '\r' || ch == '\n' || ch == '\t') {
+        for (int i = 0; i < redacted.length(); ) {
+            int cp = redacted.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp == '\r' || cp == '\n' || cp == '\t') {
                 sb.append(' ');
-            } else if (ch >= 32 && ch <= 126) {
-                sb.append(ch);
-            } else if (ch == '\u2013' || ch == '\u2014' || ch == '\u2212') {
+            } else if (cp >= 32 && cp <= 126) {
+                sb.append((char) cp);
+            } else if (cp == '\u2013' || cp == '\u2014' || cp == '\u2212') {
                 sb.append('-');
-            } else if (ch == '\u2192') {
+            } else if (cp == '\u2192') {
                 sb.append("->");
-            } else if (ch >= 160 && ch <= 255) {
-                sb.append(ch);
+            } else if (cp == '\u00AD') {
+                // Omit soft hyphen (invisible formatting code point).
+            } else if (cp >= 160 && cp <= 255) {
+                sb.append((char) cp);
             } else {
                 sb.append('?');
             }

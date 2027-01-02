@@ -27,7 +27,7 @@ docker compose up -d db
 .\mvnw.cmd test
 
 # 4. Run PostgreSQL integration tests
-.\mvnw.cmd test "-Dgroups=integration" "-DexcludedGroups=network,docker"
+.\mvnw.cmd test "-Dgroups=integration" "-Dsurefire.excludedGroups=network,docker"
 
 # 5. Start API server
 .\mvnw.cmd spring-boot:run

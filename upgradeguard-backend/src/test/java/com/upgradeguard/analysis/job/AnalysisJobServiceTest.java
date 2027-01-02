@@ -211,6 +211,42 @@ class AnalysisJobServiceTest {
         assertEquals("WORKER_INTERRUPTED", staleMaxed.getFailureCategory());
     }
 
+    @Test
+    void shouldRejectResultRetrievalBeforeCompletionAndPreventCancellationOfTerminalJobs() {
+        UUID ownerId = UUID.randomUUID();
+        AnalysisJobEntity running = new AnalysisJobEntity("job-run-res", ownerId, null, null, null, null, "{}", 0, 3);
+        running.markRunning("worker-1");
+        when(jobRepository.findByJobIdAndOwnerUserId("job-run-res", ownerId)).thenReturn(Optional.of(running));
+
+        AnalysisJobEntity completed = new AnalysisJobEntity("job-done-c", ownerId, null, null, null, null, "{}", 0, 3);
+        completed.markRunning("worker-1");
+        completed.markCompleted("an-complete");
+        when(jobRepository.findByJobIdAndOwnerUserId("job-done-c", ownerId)).thenReturn(Optional.of(completed));
+
+        AnalysisJobService service = createService();
+        assertThrows(IllegalStateException.class, () -> service.getJobResult(ownerId, "job-run-res"));
+        assertThrows(IllegalStateException.class, () -> service.requestCancellation(ownerId, "job-done-c"));
+    }
+
+    @Test
+    void shouldConfirmCancellationDuringExecutionWithoutCompletingJob() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        String payload = objectMapper.writeValueAsString(sampleRequest(null));
+        AnalysisJobEntity job = new AnalysisJobEntity("job-cancel-mid", ownerId, null, null, null, null, payload, 0, 3);
+        job.markRunning("worker-1");
+        job.requestCancellation();
+
+        when(jobRepository.findByJobId("job-cancel-mid")).thenReturn(Optional.of(job));
+        when(jobRepository.saveAndFlush(any(AnalysisJobEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AnalysisJobService service = createService();
+        service.executeClaimedJob(job);
+
+        assertEquals(AnalysisJobStatus.CANCELLED, job.getStatus());
+        assertNotNull(job.getCancelledAt());
+        assertNull(job.getAnalysisId());
+    }
+
     private AnalysisJobService createService() {
         return new AnalysisJobService(jobRepository, orchestrationService, persistenceService, snapshotRepository, objectMapper);
     }

@@ -188,6 +188,53 @@ class AnalysisPdfReportTest {
         } finally {
             SecurityContextHolder.clearContext();
         }
+
+        // Unauthenticated request must return 401
+        mockMvc.perform(get("/api/v1/analyses/an-ok/report/pdf"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldHandleEmptyReportUnsupportedUnicodeAndVeryLargeFindingTruncation() throws Exception {
+        // 1. Minimal/empty report with unsupported Unicode, emoji surrogate pairs, CJK, and soft hyphen
+        AnalysisResponse empty = new AnalysisResponse(
+                "an-empty-\uD83D\uDE80-\u4E2D\u6587\u00AD",
+                AnalysisOverallStatus.COMPLETED,
+                null, List.of(), null, null, null, null, null, null,
+                List.of(), List.of(), List.of(), List.of(), List.of(), null, null
+        );
+        byte[] emptyPdf = generator.generatePdf(empty, List.of());
+        try (PDDocument doc = Loader.loadPDF(emptyPdf)) {
+            assertTrue(doc.getNumberOfPages() >= 1);
+            String text = new PDFTextStripper().getText(doc);
+            assertTrue(text.contains("No upgrade proposals recorded."));
+            assertTrue(text.contains("No relational impact findings were persisted"));
+            assertTrue(text.contains("Docker validation was not executed"));
+            // Emoji surrogate pair becomes single '?' rather than crashing or emitting garbage
+            assertTrue(text.contains("an-empty-?-??"));
+        }
+
+        // 2. Very large report exceeding MAX_LIST_ITEMS (200) must truncate cleanly with notice
+        List<ImpactFindingDto> hugeFindings = new ArrayList<>();
+        for (int i = 0; i < 215; i++) {
+            hugeFindings.add(new ImpactFindingDto(
+                    UUID.randomUUID(), UUID.randomUUID(), "pom.xml", "ctx-1",
+                    "GRAPH_CHANGE", "VERSION_CHANGED", "MEDIUM", "HIGH", "FULL",
+                    "SHA-256", String.format("%064x", i), "Finding item #" + i, "[]"
+            ));
+        }
+        // Include a null entry to verify malformed data tolerance
+        hugeFindings.add(null);
+
+        byte[] largePdf = generator.generatePdf(
+                richAnalysis("an-huge", "https://github.com/org/repo", AnalysisOverallStatus.COMPLETED),
+                hugeFindings
+        );
+        try (PDDocument doc = Loader.loadPDF(largePdf)) {
+            assertTrue(doc.getNumberOfPages() >= 4);
+            String text = new PDFTextStripper().getText(doc);
+            assertTrue(text.contains("truncated 16 additional persisted finding(s)."));
+        }
     }
 
     private AnalysisResponse richAnalysis(String id, String repoUrl, AnalysisOverallStatus status) {

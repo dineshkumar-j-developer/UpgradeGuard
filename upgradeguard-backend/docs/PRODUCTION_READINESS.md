@@ -1,19 +1,22 @@
 # Production Readiness Assessment
 
-> **Status:** **READY FOR STAGING / PRE-PRODUCTION** — not yet cleared for untrusted multi-tenant production Docker execution until the `HIGH` deployment controls below are verified in the target environment. See [SECURITY_REMEDIATION_MILESTONE_2A.md](SECURITY_REMEDIATION_MILESTONE_2A.md) for the Milestone 2A security fixes, credential rotation requirements, and Git history cleanup recommendation.
+> **Status:** **READY FOR ACADEMIC DEMONSTRATION & CONTROLLED DEPLOYMENT** — **NOT READY** for untrusted multi-tenant production Docker execution until the `HIGH` deployment controls below are verified in the target environment. See [FINAL_BACKEND_ACCEPTANCE_REPORT.md](FINAL_BACKEND_ACCEPTANCE_REPORT.md) for the complete Milestone 6 acceptance audit and [SECURITY_REMEDIATION_MILESTONE_2A.md](SECURITY_REMEDIATION_MILESTONE_2A.md) for credential rotation and Git history cleanup requirements.
 
-## Verified Passing (Real Execution — Phase 8)
+## Verified Passing (Real Execution — Milestones 2B–6)
 
 | Test Category | Command | Executed | Passed | Failed | Errors | Skipped |
 |---|---|---:|---:|---:|---:|---:|
-| Default unit & controller suite | `.\mvnw.cmd test` | 236 | 236 | 0 | 0 | 0 |
-| PostgreSQL 18.7 integration suite (`V1`–`V10` Flyway + JPA `validate` + 4-worker `PESSIMISTIC_WRITE` concurrency + stale-job recovery) | Ephemeral `postgres:18` + `.\mvnw.cmd test "-Dgroups=integration" "-Dsurefire.excludedGroups=network,docker"` | 8 | 8 | 0 | 0 | 0 |
+| Default unit & controller suite | `.\mvnw.cmd clean test -B` | 265 | 265 | 0 | 0 | 0 |
+| PostgreSQL 18.7 integration suite (`V1`–`V10` Flyway + JPA `validate` + 4-worker `PESSIMISTIC_WRITE` concurrency + rejection isolation + stale-job recovery) | Ephemeral `postgres:18` + `.\mvnw.cmd test -B "-Dgroups=integration" "-Dsurefire.excludedGroups=network,docker"` | 11 | 11 | 0 | 0 | 0 |
+| Live Docker API / worker / restart / DB-fail verification | `docker build` + ephemeral `postgres:18` (`ug-m5-net`) | — | PASS | 0 | 0 | 0 |
 | Live Docker 29.5.3 container isolation probe (`--user 65534:65534`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--read-only`, `--tmpfs`, `--ipc=none`, `--memory`/`--memory-swap`, `--cpus`, `--pids-limit`, `--network=none`) | `docker run --rm ...` | 1 | 1 | 0 | 0 | 0 |
 
 ### Improvements Completed in Phase 8
 - Added `AnalysisJobConcurrencyIntegrationTest` (`@Tag("integration")`) verifying zero duplicate claims across 4 concurrent workers under PostgreSQL `PESSIMISTIC_WRITE`, stale `RUNNING` and `CANCEL_REQUESTED` lease recovery, and (Milestone 2B) targeted executor-rejection release, healthy-worker isolation, cancel/complete race protection, and multi-worker saturation recovery.
 - Replaced global `recoverStaleJobs(Duration.ZERO)` on executor rejection in `AnalysisJobWorker` with owner-checked, `PESSIMISTIC_WRITE`-locked `releaseRejectedJob(jobId, workerId)`, and added a positive-duration guard to `recoverStaleJobs(...)`.
 - **(Milestone 2C)** Removed unscoped `currentUserOrNull()` fallbacks in `AnalysisController` so all `/api/analysis/**` endpoints require an authenticated user (`401`) and enforce owner scoping (`404` on cross-user access). Standardized all `/api/v1/*` exception handlers in `GlobalExceptionHandler` onto `ErrorEnvelope`, added `IllegalStateException` → `409 CONFLICT`, and sanitized error messages against credentials, filesystem paths, SQL snippets, and internal class names.
+- **(Milestone 4)** Hardened `AnalysisPdfReportGenerator` for code-point-safe Unicode/surrogate sanitization, `U+00AD` omission, and `null` list-entry tolerance. Added regression tests for empty/truncated/Unicode PDFs, unauthenticated PDF downloads, mid-execution job cancellation, and `409`-mapped invalid state transitions.
+- **(Milestone 5)** Built real Docker image (`eclipse-temurin:21-jre-jammy`, non-root `uid=999(upgradeguard)`), updated `Dockerfile` `HEALTHCHECK` to be profile-aware (`worker` mode checks PID 1 instead of HTTP port), fixed `DEPLOYMENT.md` (`/actuator/info` is authenticated `401`) and `README.md` (`-Dsurefire.excludedGroups=network,docker`). Verified live against PostgreSQL 18: fresh-DB Flyway `V1`–`V10` migration + Hibernate validation, `/actuator/health` `200 UP`, `/actuator/info` `401`, graceful stop/restart on existing DB (`Schema "public" is up to date`), `worker` container startup/healthcheck/stop (`exit 0`), and unreachable-DB fail-fast (`exit 1`).
 - Set `spring.jpa.open-in-view: false` in `application.yml` (eliminated Hibernate startup warning).
 - Executed live Docker 29.5.3 container probe confirming non-root `uid=65534(nobody)`, read-only rootfs (`Read-only file system`), and writable `/tmp` (`TMP_RW_OK`).
 

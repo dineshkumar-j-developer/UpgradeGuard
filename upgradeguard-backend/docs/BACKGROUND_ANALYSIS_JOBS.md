@@ -40,6 +40,12 @@ Progress updates and worker heartbeats are emitted strictly at actual pipeline s
 - **Running cancellation**: transitions to `CANCEL_REQUESTED`; the worker checks cancellation cooperatively before each pipeline stage and confirms `CANCELLED`.
 - **Retry**: allowed only for `FAILED` jobs with `retryCount < maxRetries` (default `3`) and non-permanent failure categories (`INVALID_REQUEST` cannot be retried). Creates a new `QUEUED` job linked via `parentJobId`, preserving original job history and revalidating snapshot ownership.
 
+## Milestone 4 Reliability & Remaining Limitations
+
+- Requesting `GET /api/v1/analysis/jobs/{jobId}/result` before `COMPLETED` or cancelling a terminal job throws `IllegalStateException`, mapped to `409 CONFLICT` (`ErrorEnvelope`) on `/api/v1/*`.
+- Cancellation requested mid-execution transitions to `CANCEL_REQUESTED`; the worker confirms `CANCELLED` cooperatively without persisting a completed `analysisId`.
+- **Remaining limitation**: Job submission does not enforce an application-level idempotency key for identical concurrent `POST /api/v1/analysis/jobs` requests (each submission creates a distinct `jobId`).
+
 ## Restart & Stale-Job Recovery
 
 - `QUEUED` jobs reside in PostgreSQL and survive application restarts.
