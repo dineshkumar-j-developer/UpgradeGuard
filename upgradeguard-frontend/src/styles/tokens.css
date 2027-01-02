@@ -1,0 +1,62 @@
+:root {
+  /* Brand & Accent */
+  --ug-navy-950: #0b1120;
+  --ug-navy-900: #0f172a;
+  --ug-navy-800: #1e293b;
+  --ug-navy-700: #334155;
+  --ug-primary-600: #2563eb;
+  --ug-primary-700: #1d4ed8;
+  --ug-primary-50: #eff6ff;
+  --ug-primary-200: #bfdbfe;
+
+  /* Neutrals */
+  --ug-surface: #ffffff;
+  --ug-surface-subtle: #f8fafc;
+  --ug-surface-muted: #f1f5f9;
+  --ug-border: #e2e8f0;
+  --ug-border-strong: #cbd5e1;
+  --ug-text-primary: #0f172a;
+  --ug-text-secondary: #475569;
+  --ug-text-muted: #64748b;
+
+  /* Semantic */
+  --ug-success-50: #ecfdf5;
+  --ug-success-200: #a7f3d0;
+  --ug-success-700: #047857;
+  --ug-warning-50: #fffbeb;
+  --ug-warning-200: #fde68a;
+  --ug-warning-700: #b45309;
+  --ug-danger-50: #fef2f2;
+  --ug-danger-200: #fecaca;
+  --ug-danger-700: #b91c1c;
+  --ug-unknown-50: #f5f3ff;
+  --ug-unknown-200: #ddd6fe;
+  --ug-unknown-700: #5b21b6;
+
+  /* Typography */
+  --ug-font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --ug-font-mono: ui-monospace, 'Cascadia Code', 'Fira Code', Menlo, Consolas, monospace;
+
+  /* Spacing */
+  --ug-space-1: 0.25rem;
+  --ug-space-2: 0.5rem;
+  --ug-space-3: 0.75rem;
+  --ug-space-4: 1rem;
+  --ug-space-5: 1.25rem;
+  --ug-space-6: 1.5rem;
+  --ug-space-8: 2rem;
+
+  /* Radii & Elevation */
+  --ug-radius-sm: 6px;
+  --ug-radius-md: 8px;
+  --ug-radius-lg: 12px;
+  --ug-radius-pill: 9999px;
+  --ug-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --ug-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --ug-shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.18);
+
+  /* Layout */
+  --ug-sidebar-width: 240px;
+  --ug-topbar-height: 58px;
+  --ug-content-max-width: 1280px;
+}
