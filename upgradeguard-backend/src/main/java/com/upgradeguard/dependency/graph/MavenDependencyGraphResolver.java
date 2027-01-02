@@ -56,6 +56,12 @@ public class MavenDependencyGraphResolver {
             Pattern.compile("(https?://)[^/@\\s]+:[^/@\\s]+@");
     private static final Pattern BEARER_PATTERN =
             Pattern.compile("(?i)(bearer\\s+)[A-Za-z0-9._\\-]+");
+    private static final Pattern HTTP_AUTH_FAILURE_PATTERN = Pattern.compile(
+            "(?i)\\b(?:http(?:\\s+status(?:\\s+code)?)?|status(?:\\s+code)?|code|error|returned)\\s*[:=]?\\s*(401|403)\\b|\\((401|403)\\)"
+    );
+    private static final Pattern HTTP_UNAVAILABLE_PATTERN = Pattern.compile(
+            "(?i)\\b(?:http(?:\\s+status(?:\\s+code)?)?|status(?:\\s+code)?|code|error|returned)\\s*[:=]?\\s*(500|502|503|504)\\b|\\((500|502|503|504)\\)"
+    );
     private static final int DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
     private static final int DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
@@ -375,12 +381,14 @@ public class MavenDependencyGraphResolver {
         return ArtifactResolutionFailureCategory.NONE;
     }
 
-    private ArtifactResolutionFailureCategory classifyResolutionFailure(ArtifactResolutionException e) {
+    ArtifactResolutionFailureCategory classifyResolutionFailure(ArtifactResolutionException e) {
         Throwable cursor = e;
         boolean sawNotFound = false;
         while (cursor != null) {
             if (cursor instanceof ArtifactNotFoundException) {
                 sawNotFound = true;
+                cursor = cursor.getCause();
+                continue;
             }
             if (cursor instanceof java.net.SocketTimeoutException
                     || cursor instanceof java.util.concurrent.TimeoutException) {
@@ -391,21 +399,24 @@ public class MavenDependencyGraphResolver {
                     || cursor instanceof java.net.NoRouteToHostException) {
                 return ArtifactResolutionFailureCategory.NETWORK_UNAVAILABLE;
             }
+            String msg = cursor.getMessage() == null ? "" : cursor.getMessage().toLowerCase(java.util.Locale.ROOT);
             if (cursor instanceof ArtifactTransferException) {
-                String msg = cursor.getMessage() == null ? "" : cursor.getMessage().toLowerCase(java.util.Locale.ROOT);
-                if (msg.contains("401") || msg.contains("403") || msg.contains("unauthorized")
-                        || msg.contains("forbidden") || msg.contains("authentication")) {
+                if (HTTP_AUTH_FAILURE_PATTERN.matcher(msg).find()
+                        || msg.contains("unauthorized")
+                        || msg.contains("forbidden")
+                        || msg.contains("authentication")) {
                     return ArtifactResolutionFailureCategory.AUTHENTICATION_FAILED;
                 }
-                if (msg.contains("500") || msg.contains("502") || msg.contains("503") || msg.contains("504")) {
+                if (HTTP_UNAVAILABLE_PATTERN.matcher(msg).find()) {
                     return ArtifactResolutionFailureCategory.REPOSITORY_UNAVAILABLE;
                 }
                 if (msg.contains("timeout") || msg.contains("timed out")) {
                     return ArtifactResolutionFailureCategory.TIMEOUT;
                 }
             }
-            String msg = cursor.getMessage() == null ? "" : cursor.getMessage().toLowerCase(java.util.Locale.ROOT);
-            if (msg.contains("401") || msg.contains("403") || msg.contains("unauthorized") || msg.contains("forbidden")) {
+            if (HTTP_AUTH_FAILURE_PATTERN.matcher(msg).find()
+                    || msg.contains("unauthorized")
+                    || msg.contains("forbidden")) {
                 return ArtifactResolutionFailureCategory.AUTHENTICATION_FAILED;
             }
             if (msg.contains("timed out") || msg.contains("timeout")) {

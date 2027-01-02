@@ -4,6 +4,7 @@ import com.upgradeguard.analysis.dto.AnalysisHistoryPageResponse;
 import com.upgradeguard.analysis.dto.AnalysisResponse;
 import com.upgradeguard.analysis.service.AnalysisOrchestrationService;
 import com.upgradeguard.analysis.service.AnalysisPersistenceService;
+import com.upgradeguard.common.exception.UnauthorizedException;
 import com.upgradeguard.impact.persistence.ImpactFindingPersistenceService.ImpactFindingDto;
 import com.upgradeguard.security.AuthenticatedUser;
 import com.upgradeguard.validation.dto.ValidationRequest;
@@ -50,11 +51,8 @@ public class AnalysisController {
     public ResponseEntity<AnalysisResponse> runAnalysis(
             @Valid @RequestBody ValidationRequest request
     ) throws IOException, InterruptedException {
-        AuthenticatedUser user = currentUserOrNull();
-        if (user != null) {
-            return ResponseEntity.ok(analysisOrchestrationService.runAnalysis(request, user.id()));
-        }
-        return ResponseEntity.ok(analysisOrchestrationService.runAnalysis(request));
+        AuthenticatedUser user = requireAuthenticatedUser();
+        return ResponseEntity.ok(analysisOrchestrationService.runAnalysis(request, user.id()));
     }
 
     @GetMapping
@@ -68,14 +66,9 @@ public class AnalysisController {
             @RequestParam(defaultValue = "createdAt") String sortBy,
             @RequestParam(defaultValue = "desc") String direction
     ) {
-        AuthenticatedUser user = currentUserOrNull();
-        if (user != null) {
-            return ResponseEntity.ok(analysisPersistenceService.findHistoryForOwner(
-                    user.id(), repositoryUrl, riskCategory, fromDate, toDate, page, size, sortBy, direction
-            ));
-        }
-        return ResponseEntity.ok(analysisPersistenceService.findHistory(
-                repositoryUrl, riskCategory, fromDate, toDate, page, size, sortBy, direction
+        AuthenticatedUser user = requireAuthenticatedUser();
+        return ResponseEntity.ok(analysisPersistenceService.findHistoryForOwner(
+                user.id(), repositoryUrl, riskCategory, fromDate, toDate, page, size, sortBy, direction
         ));
     }
 
@@ -83,11 +76,8 @@ public class AnalysisController {
     public ResponseEntity<AnalysisResponse> getAnalysis(
             @PathVariable String analysisId
     ) {
-        AuthenticatedUser user = currentUserOrNull();
-        if (user != null) {
-            return ResponseEntity.ok(analysisPersistenceService.getByAnalysisIdForOwner(user.id(), analysisId));
-        }
-        return ResponseEntity.ok(analysisPersistenceService.getByAnalysisId(analysisId));
+        AuthenticatedUser user = requireAuthenticatedUser();
+        return ResponseEntity.ok(analysisPersistenceService.getByAnalysisIdForOwner(user.id(), analysisId));
     }
 
     @GetMapping("/{analysisId}/findings")
@@ -98,10 +88,7 @@ public class AnalysisController {
             @RequestParam(required = false) String findingCode,
             @RequestParam(required = false) String confidenceLevel
     ) {
-        AuthenticatedUser user = currentUserOrNull();
-        if (user == null) {
-            return ResponseEntity.status(401).build();
-        }
+        AuthenticatedUser user = requireAuthenticatedUser();
         return ResponseEntity.ok(analysisPersistenceService.getFindingsForOwner(
                 user.id(), analysisId, dimension, riskCategory, findingCode, confidenceLevel
         ));
@@ -111,20 +98,16 @@ public class AnalysisController {
     public ResponseEntity<Void> deleteAnalysis(
             @PathVariable String analysisId
     ) {
-        AuthenticatedUser user = currentUserOrNull();
-        if (user != null) {
-            analysisPersistenceService.deleteByAnalysisIdForOwner(user.id(), analysisId);
-        } else {
-            analysisPersistenceService.deleteByAnalysisId(analysisId);
-        }
+        AuthenticatedUser user = requireAuthenticatedUser();
+        analysisPersistenceService.deleteByAnalysisIdForOwner(user.id(), analysisId);
         return ResponseEntity.noContent().build();
     }
 
-    private static AuthenticatedUser currentUserOrNull() {
+    private static AuthenticatedUser requireAuthenticatedUser() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.getPrincipal() instanceof AuthenticatedUser user) {
+        if (auth != null && auth.getPrincipal() instanceof AuthenticatedUser user && user.id() != null) {
             return user;
         }
-        return null;
+        throw new UnauthorizedException("Authentication is required.");
     }
 }

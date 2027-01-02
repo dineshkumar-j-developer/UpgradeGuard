@@ -1,12 +1,16 @@
 
 package com.upgradeguard.project.service;
-import com.upgradeguard.project.dto.ProjectResponse;
+
 import com.upgradeguard.common.exception.ProjectNotFoundException;
+import com.upgradeguard.project.dto.ProjectResponse;
 import com.upgradeguard.project.entity.Project;
 import com.upgradeguard.project.repository.ProjectRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -18,55 +22,52 @@ public class ProjectService {
         this.projectRepository = projectRepository;
     }
 
+    @Transactional
     public ProjectResponse createProject(
+            UUID ownerUserId,
             String name,
             String description,
             String repositoryUrl
     ) {
-        Project project = new Project(name, description, repositoryUrl);
+        Objects.requireNonNull(ownerUserId, "ownerUserId is required");
+        Project project = new Project(ownerUserId, name, description, repositoryUrl);
 
         Project savedProject = projectRepository.save(project);
 
         return mapToResponse(savedProject);
     }
 
-    public List<ProjectResponse> getAllProjects() {
-        return projectRepository.findAll()
+    @Transactional(readOnly = true)
+    public List<ProjectResponse> getAllProjects(UUID ownerUserId) {
+        Objects.requireNonNull(ownerUserId, "ownerUserId is required");
+        return projectRepository.findByOwnerUserIdAndDeletedAtIsNullOrderByCreatedAtDesc(ownerUserId)
                 .stream()
                 .map(this::mapToResponse)
                 .toList();
     }
 
-
-    public ProjectResponse getProjectById(UUID id) {
-        Project project = projectRepository.findById(id)
-                .orElseThrow(() -> new ProjectNotFoundException(
-                        "Project not found with ID: " + id
-                ));
-
+    @Transactional(readOnly = true)
+    public ProjectResponse getProjectById(UUID ownerUserId, UUID id) {
+        Project project = requireOwnedProject(ownerUserId, id);
         return mapToResponse(project);
     }
 
-
-    public void deleteProject(UUID id) {
-        Project project = projectRepository.findById(id)
-                .orElseThrow(() -> new ProjectNotFoundException(
-                        "Project not found with ID: " + id
-                ));
-
-        projectRepository.delete(project);
+    @Transactional
+    public void deleteProject(UUID ownerUserId, UUID id) {
+        Project project = requireOwnedProject(ownerUserId, id);
+        project.markDeleted(Instant.now());
+        projectRepository.save(project);
     }
 
+    @Transactional
     public ProjectResponse updateProject(
+            UUID ownerUserId,
             UUID id,
             String name,
             String description,
             String repositoryUrl
     ) {
-        Project project = projectRepository.findById(id)
-                .orElseThrow(() -> new ProjectNotFoundException(
-                        "Project not found with ID: " + id
-                ));
+        Project project = requireOwnedProject(ownerUserId, id);
 
         project.setName(name);
         project.setDescription(description);
@@ -75,6 +76,12 @@ public class ProjectService {
         Project updatedProject = projectRepository.save(project);
 
         return mapToResponse(updatedProject);
+    }
+
+    private Project requireOwnedProject(UUID ownerUserId, UUID id) {
+        Objects.requireNonNull(ownerUserId, "ownerUserId is required");
+        return projectRepository.findByIdAndOwnerUserIdAndDeletedAtIsNull(id, ownerUserId)
+                .orElseThrow(() -> new ProjectNotFoundException("Project not found: " + id));
     }
 
     private ProjectResponse mapToResponse(Project project) {

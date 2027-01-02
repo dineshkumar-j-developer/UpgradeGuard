@@ -474,15 +474,38 @@ public class ApiUsageAnalyzer {
             Map<String, ApiCompatibilityFinding> findingsBySignature
     ) {
         int argCount = ref.argumentCount() == null ? -1 : ref.argumentCount();
-        boolean origHas = hasConstructor(origClass, argCount);
-        boolean upgHas = hasConstructor(upgClass, argCount);
-        String memberLabel = "<init>(" + (argCount >= 0 ? argCount + " args" : "?") + ")";
+        List<String> argTypes = ref.argumentTypes();
+        List<MethodApiMetadata> origMatches = findMatchingConstructors(origClass, argCount, argTypes);
+        List<MethodApiMetadata> upgMatches = findMatchingConstructors(upgClass, argCount, argTypes);
+        String memberLabel = formatCallLabel("<init>", argCount, argTypes);
 
-        if (!origHas) {
-            // Could be varargs or incomplete receiver typing; do not report a false break.
+        if (origMatches.isEmpty()) {
             return;
         }
-        if (upgHas) {
+        if (!upgMatches.isEmpty()) {
+            boolean origHasPublic = origMatches.stream().anyMatch(MethodApiMetadata::isPublic);
+            boolean upgHasPublic = upgMatches.stream().anyMatch(MethodApiMetadata::isPublic);
+            if (origHasPublic && !upgHasPublic) {
+                addFinding(findingsBySignature, createFinding(
+                        ApiFindingType.CONSTRUCTOR_REMOVED,
+                        owner,
+                        origClass.className(),
+                        memberLabel,
+                        ref.sourceFile(),
+                        ref.lineNumber(),
+                        CompatibilityStatus.CONFIRMED_BREAKING_CHANGE,
+                        ConfidenceLevel.HIGH,
+                        "Constructor " + origClass.simpleName() + " visibility was reduced from public to protected in "
+                                + owner.upgradedVersion() + ".",
+                        List.of(
+                                "reason=VISIBILITY_REDUCED",
+                                "originalDescriptor=" + origMatches.get(0).descriptor(),
+                                "upgradedDescriptor=" + upgMatches.get(0).descriptor(),
+                                "raw=" + nullSafe(ref.rawExpression())
+                        )
+                ));
+                return;
+            }
             addFinding(findingsBySignature, createFinding(
                     ApiFindingType.API_COMPATIBLE,
                     owner,
@@ -492,28 +515,50 @@ public class ApiUsageAnalyzer {
                     ref.lineNumber(),
                     CompatibilityStatus.COMPATIBLE,
                     ConfidenceLevel.HIGH,
-                    "Constructor " + origClass.simpleName() + " with " + argCount + " argument(s) is present in both versions.",
+                    "Constructor " + origClass.simpleName() + " matching " + memberLabel + " is present in both versions.",
                     List.of("raw=" + nullSafe(ref.rawExpression()))
             ));
-        } else {
+            return;
+        }
+
+        boolean hasSameArityOverloadInUpg = upgClass.constructors().stream()
+                .anyMatch(c -> c.isAccessibleOutsidePackage() && (c.parameterCount() == argCount || c.isVarargs()));
+        if (hasUnknownArgType(argTypes) && hasSameArityOverloadInUpg) {
             addFinding(findingsBySignature, createFinding(
-                    ApiFindingType.CONSTRUCTOR_REMOVED,
+                    ApiFindingType.UNRESOLVED_REFERENCE,
                     owner,
                     origClass.className(),
                     memberLabel,
                     ref.sourceFile(),
                     ref.lineNumber(),
-                    CompatibilityStatus.CONFIRMED_BREAKING_CHANGE,
-                    ConfidenceLevel.HIGH,
-                    "Constructor " + origClass.simpleName() + " with " + argCount + " argument(s) existed in "
-                            + owner.originalVersion() + " but is missing in " + owner.upgradedVersion() + ".",
-                    List.of(
-                            "originalConstructors=" + origClass.constructors().size(),
-                            "upgradedConstructors=" + upgClass.constructors().size(),
-                            "raw=" + nullSafe(ref.rawExpression())
-                    )
+                    CompatibilityStatus.INSUFFICIENT_EVIDENCE,
+                    ConfidenceLevel.UNKNOWN,
+                    "Constructor overload matching for " + origClass.simpleName() + " could not be confirmed because argument types were unresolved.",
+                    List.of("reason=UNRESOLVED_ARGUMENT_TYPES", "raw=" + nullSafe(ref.rawExpression()))
             ));
+            return;
         }
+
+        String reason = hasSameArityOverloadInUpg ? "PARAMETER_TYPE_MISMATCH" : "CONSTRUCTOR_REMOVED";
+        addFinding(findingsBySignature, createFinding(
+                ApiFindingType.CONSTRUCTOR_REMOVED,
+                owner,
+                origClass.className(),
+                memberLabel,
+                ref.sourceFile(),
+                ref.lineNumber(),
+                CompatibilityStatus.CONFIRMED_BREAKING_CHANGE,
+                ConfidenceLevel.HIGH,
+                "Constructor " + origClass.simpleName() + " matching " + memberLabel + " existed in "
+                        + owner.originalVersion() + " but is missing or incompatible in " + owner.upgradedVersion() + ".",
+                List.of(
+                        "reason=" + reason,
+                        "originalDescriptor=" + origMatches.get(0).descriptor(),
+                        "originalConstructors=" + origClass.constructors().size(),
+                        "upgradedConstructors=" + upgClass.constructors().size(),
+                        "raw=" + nullSafe(ref.rawExpression())
+                )
+        ));
     }
 
     private void checkMethod(
@@ -525,19 +570,116 @@ public class ApiUsageAnalyzer {
     ) {
         String methodName = ref.memberName();
         int argCount = ref.argumentCount() == null ? -1 : ref.argumentCount();
+        List<String> argTypes = ref.argumentTypes();
         if (methodName == null || methodName.isBlank()) {
             return;
         }
-        String memberLabel = methodName + "(" + (argCount >= 0 ? argCount + " args" : "?") + ")";
+        String memberLabel = formatCallLabel(methodName, argCount, argTypes);
 
-        boolean origHas = hasMethodInHierarchy(owner.original(), origClass, methodName, argCount);
-        HierarchySearchResult upgSearch = searchMethodInHierarchy(owner.upgraded(), upgClass, methodName, argCount);
-
-        if (!origHas) {
+        MethodHierarchySearch origSearch = searchMethodsInHierarchy(owner.original(), origClass, methodName, argCount, argTypes);
+        if (origSearch.matches().isEmpty()) {
             // Method wasn't directly found in original JAR metadata (likely inherited from JDK or another dep).
             return;
         }
-        if (upgSearch.found()) {
+        MethodHierarchySearch upgSearch = searchMethodsInHierarchy(owner.upgraded(), upgClass, methodName, argCount, argTypes);
+
+        if (!upgSearch.matches().isEmpty()) {
+            List<MethodApiMetadata> origMatches = origSearch.matches();
+            List<MethodApiMetadata> upgMatches = upgSearch.matches();
+
+            // 1. Visibility reduction check (public -> protected).
+            boolean origHasPublic = origMatches.stream().anyMatch(MethodApiMetadata::isPublic);
+            boolean upgHasPublic = upgMatches.stream().anyMatch(MethodApiMetadata::isPublic);
+            if (origHasPublic && !upgHasPublic) {
+                addFinding(findingsBySignature, createFinding(
+                        ApiFindingType.METHOD_REMOVED,
+                        owner,
+                        origClass.className(),
+                        memberLabel,
+                        ref.sourceFile(),
+                        ref.lineNumber(),
+                        CompatibilityStatus.CONFIRMED_BREAKING_CHANGE,
+                        ConfidenceLevel.HIGH,
+                        "Method " + origClass.className() + "#" + methodName + " visibility was reduced from public to protected in "
+                                + owner.upgradedVersion() + ".",
+                        List.of(
+                                "reason=VISIBILITY_REDUCED",
+                                "originalDescriptor=" + origMatches.get(0).descriptor(),
+                                "upgradedDescriptor=" + upgMatches.get(0).descriptor(),
+                                "raw=" + nullSafe(ref.rawExpression())
+                        )
+                ));
+                return;
+            }
+
+            // 2. Static vs instance modifier change check.
+            boolean origAnySameKind = origMatches.stream().anyMatch(m -> m.isStatic() == ref.staticTarget());
+            boolean upgAnySameKind = upgMatches.stream().anyMatch(m -> m.isStatic() == ref.staticTarget());
+            boolean unambiguousKindFlip = origMatches.size() == 1 && upgMatches.size() == 1
+                    && origMatches.get(0).isStatic() != upgMatches.get(0).isStatic();
+            if (unambiguousKindFlip || (origAnySameKind && !upgAnySameKind)) {
+                addFinding(findingsBySignature, createFinding(
+                        ApiFindingType.METHOD_REMOVED,
+                        owner,
+                        origClass.className(),
+                        memberLabel,
+                        ref.sourceFile(),
+                        ref.lineNumber(),
+                        CompatibilityStatus.CONFIRMED_BREAKING_CHANGE,
+                        ConfidenceLevel.HIGH,
+                        "Method " + origClass.className() + "#" + methodName + " changed static/instance modifier in "
+                                + owner.upgradedVersion() + ".",
+                        List.of(
+                                "reason=STATIC_MODIFIER_CHANGED",
+                                "originalDescriptor=" + origMatches.get(0).descriptor(),
+                                "upgradedDescriptor=" + upgMatches.get(0).descriptor(),
+                                "originalStatic=" + origMatches.get(0).isStatic(),
+                                "upgradedStatic=" + upgMatches.get(0).isStatic(),
+                                "raw=" + nullSafe(ref.rawExpression())
+                        )
+                ));
+                return;
+            }
+
+            // 3. Return-type incompatibility check.
+            boolean returnTypeCompatible = false;
+            for (MethodApiMetadata om : origMatches) {
+                String origRet = om.returnType();
+                for (MethodApiMetadata um : upgMatches) {
+                    if (origRet.equals(um.returnType())) {
+                        returnTypeCompatible = true;
+                        break;
+                    }
+                }
+                if (returnTypeCompatible) {
+                    break;
+                }
+            }
+            if (!returnTypeCompatible) {
+                addFinding(findingsBySignature, createFinding(
+                        ApiFindingType.METHOD_REMOVED,
+                        owner,
+                        origClass.className(),
+                        memberLabel,
+                        ref.sourceFile(),
+                        ref.lineNumber(),
+                        CompatibilityStatus.CONFIRMED_BREAKING_CHANGE,
+                        ConfidenceLevel.HIGH,
+                        "Method " + origClass.className() + "#" + methodName + " changed return type from "
+                                + origMatches.get(0).returnType() + " to " + upgMatches.get(0).returnType()
+                                + " in " + owner.upgradedVersion() + ".",
+                        List.of(
+                                "reason=RETURN_TYPE_CHANGED",
+                                "originalReturnType=" + origMatches.get(0).returnType(),
+                                "upgradedReturnType=" + upgMatches.get(0).returnType(),
+                                "originalDescriptor=" + origMatches.get(0).descriptor(),
+                                "upgradedDescriptor=" + upgMatches.get(0).descriptor(),
+                                "raw=" + nullSafe(ref.rawExpression())
+                        )
+                ));
+                return;
+            }
+
             addFinding(findingsBySignature, createFinding(
                     ApiFindingType.API_COMPATIBLE,
                     owner,
@@ -547,11 +689,33 @@ public class ApiUsageAnalyzer {
                     ref.lineNumber(),
                     CompatibilityStatus.COMPATIBLE,
                     ConfidenceLevel.HIGH,
-                    "Method " + origClass.className() + "#" + methodName + " (" + argCount
-                            + " arg(s)) is present in both versions.",
+                    "Method " + origClass.className() + "#" + methodName + " matching " + memberLabel
+                            + " is present and compatible in both versions.",
                     List.of("raw=" + nullSafe(ref.rawExpression()))
             ));
-        } else if (upgSearch.hierarchyComplete()) {
+            return;
+        }
+
+        boolean hasSameNameOverloadInUpg = hasMethodNameInHierarchy(owner.upgraded(), upgClass, methodName);
+        if (hasUnknownArgType(argTypes) && hasSameNameOverloadInUpg) {
+            addFinding(findingsBySignature, createFinding(
+                    ApiFindingType.UNRESOLVED_REFERENCE,
+                    owner,
+                    origClass.className(),
+                    memberLabel,
+                    ref.sourceFile(),
+                    ref.lineNumber(),
+                    CompatibilityStatus.INSUFFICIENT_EVIDENCE,
+                    ConfidenceLevel.UNKNOWN,
+                    "Method overload resolution for " + origClass.className() + "#" + methodName
+                            + " could not be confirmed because argument types were unresolved.",
+                    List.of("reason=UNRESOLVED_ARGUMENT_TYPES", "raw=" + nullSafe(ref.rawExpression()))
+            ));
+            return;
+        }
+
+        if (upgSearch.hierarchyComplete()) {
+            String reason = hasSameNameOverloadInUpg ? "PARAMETER_TYPE_MISMATCH" : "METHOD_REMOVED";
             addFinding(findingsBySignature, createFinding(
                     ApiFindingType.METHOD_REMOVED,
                     owner,
@@ -561,10 +725,15 @@ public class ApiUsageAnalyzer {
                     ref.lineNumber(),
                     CompatibilityStatus.CONFIRMED_BREAKING_CHANGE,
                     ConfidenceLevel.HIGH,
-                    "Method " + origClass.className() + "#" + methodName + " (" + argCount
-                            + " arg(s)) existed in " + owner.originalVersion() + " but is missing in "
+                    "Method " + origClass.className() + "#" + methodName + " matching " + memberLabel
+                            + " existed in " + owner.originalVersion() + " but is missing or incompatible in "
                             + owner.upgradedVersion() + ".",
-                    List.of("hierarchyComplete=true", "raw=" + nullSafe(ref.rawExpression()))
+                    List.of(
+                            "reason=" + reason,
+                            "hierarchyComplete=true",
+                            "originalDescriptor=" + origSearch.matches().get(0).descriptor(),
+                            "raw=" + nullSafe(ref.rawExpression())
+                    )
             ));
         } else {
             addFinding(findingsBySignature, createFinding(
@@ -576,8 +745,8 @@ public class ApiUsageAnalyzer {
                     ref.lineNumber(),
                     CompatibilityStatus.POTENTIAL_BREAKING_CHANGE,
                     ConfidenceLevel.MEDIUM,
-                    "Method " + origClass.className() + "#" + methodName + " (" + argCount
-                            + " arg(s)) was found in " + owner.originalVersion()
+                    "Method " + origClass.className() + "#" + methodName + " matching " + memberLabel
+                            + " was found in " + owner.originalVersion()
                             + " but not in inspected classes of " + owner.upgradedVersion()
                             + "; hierarchy extends external type(s) so inheritance could not be ruled out.",
                     List.of("hierarchyComplete=false", "raw=" + nullSafe(ref.rawExpression()))
@@ -647,29 +816,56 @@ public class ApiUsageAnalyzer {
         }
     }
 
-    private boolean hasConstructor(ClassApiMetadata cls, int argCount) {
-        if (argCount < 0) {
-            return !cls.constructors().isEmpty();
-        }
+    private record MethodHierarchySearch(List<MethodApiMetadata> matches, boolean hierarchyComplete) {
+    }
+
+    private static final Map<String, String> PRIMITIVE_TO_WRAPPER = Map.of(
+            "boolean", "java.lang.Boolean",
+            "byte", "java.lang.Byte",
+            "short", "java.lang.Short",
+            "char", "java.lang.Character",
+            "int", "java.lang.Integer",
+            "long", "java.lang.Long",
+            "float", "java.lang.Float",
+            "double", "java.lang.Double"
+    );
+
+    private static final Set<String> PRIMITIVE_NAMES = PRIMITIVE_TO_WRAPPER.keySet();
+
+    private List<MethodApiMetadata> findMatchingConstructors(
+            ClassApiMetadata cls,
+            int argCount,
+            List<String> argTypes
+    ) {
+        List<MethodApiMetadata> exact = new ArrayList<>();
+        List<MethodApiMetadata> varargs = new ArrayList<>();
         for (MethodApiMetadata ctor : cls.constructors()) {
-            if (ctor.isAccessibleOutsidePackage() && ctor.parameterCount() == argCount) {
-                return true;
+            if (!ctor.isAccessibleOutsidePackage()) {
+                continue;
+            }
+            if (argCount < 0) {
+                exact.add(ctor);
+                continue;
+            }
+            if (matchesExactCall(ctor, argCount, argTypes)) {
+                exact.add(ctor);
+            } else if (matchesVarargsCall(ctor, argCount, argTypes)) {
+                varargs.add(ctor);
             }
         }
-        return false;
+        return !exact.isEmpty() ? exact : varargs;
     }
 
-    private boolean hasMethodInHierarchy(ArtifactApiMetadata jar, ClassApiMetadata start, String name, int argCount) {
-        return searchMethodInHierarchy(jar, start, name, argCount).found();
-    }
-
-    private HierarchySearchResult searchMethodInHierarchy(
+    private MethodHierarchySearch searchMethodsInHierarchy(
             ArtifactApiMetadata jar,
             ClassApiMetadata start,
             String name,
-            int argCount
+            int argCount,
+            List<String> argTypes
     ) {
         boolean complete = true;
+        List<MethodApiMetadata> exactMatches = new ArrayList<>();
+        List<MethodApiMetadata> varargsMatches = new ArrayList<>();
         Set<String> visited = new HashSet<>();
         Deque<ClassApiMetadata> queue = new ArrayDeque<>();
         queue.add(start);
@@ -680,9 +876,13 @@ public class ApiUsageAnalyzer {
                 continue;
             }
             for (MethodApiMetadata m : current.methods()) {
-                if (m.name().equals(name) && m.isAccessibleOutsidePackage()
-                        && (argCount < 0 || m.parameterCount() == argCount)) {
-                    return new HierarchySearchResult(true, complete);
+                if (!m.name().equals(name) || !m.isAccessibleOutsidePackage()) {
+                    continue;
+                }
+                if (argCount < 0 || matchesExactCall(m, argCount, argTypes)) {
+                    exactMatches.add(m);
+                } else if (matchesVarargsCall(m, argCount, argTypes)) {
+                    varargsMatches.add(m);
                 }
             }
             String sup = current.superClass();
@@ -703,7 +903,151 @@ public class ApiUsageAnalyzer {
                 }
             }
         }
-        return new HierarchySearchResult(false, complete);
+        List<MethodApiMetadata> best = !exactMatches.isEmpty() ? exactMatches : varargsMatches;
+        return new MethodHierarchySearch(best, complete);
+    }
+
+    private boolean hasMethodNameInHierarchy(ArtifactApiMetadata jar, ClassApiMetadata start, String name) {
+        Set<String> visited = new HashSet<>();
+        Deque<ClassApiMetadata> queue = new ArrayDeque<>();
+        queue.add(start);
+        while (!queue.isEmpty()) {
+            ClassApiMetadata current = queue.poll();
+            if (!visited.add(current.className())) {
+                continue;
+            }
+            for (MethodApiMetadata m : current.methods()) {
+                if (m.name().equals(name) && m.isAccessibleOutsidePackage()) {
+                    return true;
+                }
+            }
+            String sup = current.superClass();
+            if (sup != null && !"java.lang.Object".equals(sup)) {
+                ClassApiMetadata supMeta = jar.classes().get(sup);
+                if (supMeta != null) {
+                    queue.add(supMeta);
+                }
+            }
+            for (String iface : current.interfaces()) {
+                ClassApiMetadata ifaceMeta = jar.classes().get(iface);
+                if (ifaceMeta != null) {
+                    queue.add(ifaceMeta);
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean matchesExactCall(MethodApiMetadata method, int argCount, List<String> argTypes) {
+        List<String> paramTypes = method.parameterTypes();
+        if (paramTypes.size() != argCount) {
+            return false;
+        }
+        if (argTypes == null || argTypes.isEmpty()) {
+            return true;
+        }
+        if (argTypes.size() != argCount) {
+            return false;
+        }
+        for (int i = 0; i < argCount; i++) {
+            if (!typeMatches(argTypes.get(i), paramTypes.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean matchesVarargsCall(MethodApiMetadata method, int argCount, List<String> argTypes) {
+        if (!method.isVarargs()) {
+            return false;
+        }
+        List<String> paramTypes = method.parameterTypes();
+        if (paramTypes.isEmpty()) {
+            return false;
+        }
+        int fixedCount = paramTypes.size() - 1;
+        if (argCount < fixedCount) {
+            return false;
+        }
+        if (argTypes == null || argTypes.isEmpty()) {
+            return true;
+        }
+        for (int i = 0; i < fixedCount && i < argTypes.size(); i++) {
+            if (!typeMatches(argTypes.get(i), paramTypes.get(i))) {
+                return false;
+            }
+        }
+        String varargArrayType = paramTypes.get(fixedCount);
+        String varargElemType = varargArrayType.endsWith("[]")
+                ? varargArrayType.substring(0, varargArrayType.length() - 2)
+                : varargArrayType;
+        // Single array passed directly to varargs slot.
+        if (argCount == paramTypes.size() && argTypes.size() == argCount
+                && typeMatches(argTypes.get(fixedCount), varargArrayType)) {
+            return true;
+        }
+        for (int i = fixedCount; i < argTypes.size(); i++) {
+            if (!typeMatches(argTypes.get(i), varargElemType)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean typeMatches(String callArgType, String paramType) {
+        if (callArgType == null || "?".equals(callArgType) || paramType == null || "?".equals(paramType)) {
+            return true;
+        }
+        if ("null".equals(callArgType)) {
+            return !PRIMITIVE_NAMES.contains(paramType);
+        }
+        if (callArgType.equals(paramType)) {
+            return true;
+        }
+        if ("java.lang.Object".equals(paramType) && !PRIMITIVE_NAMES.contains(callArgType)) {
+            return true;
+        }
+        // Boxing/unboxing compatibility between primitive and its java.lang wrapper.
+        String wrapper = PRIMITIVE_TO_WRAPPER.get(callArgType);
+        if (wrapper != null && (wrapper.equals(paramType) || "java.lang.Object".equals(paramType))) {
+            return true;
+        }
+        String paramWrapper = PRIMITIVE_TO_WRAPPER.get(paramType);
+        if (paramWrapper != null && paramWrapper.equals(callArgType)) {
+            return true;
+        }
+        // Primitive widening conversions.
+        return isPrimitiveWidening(callArgType, paramType);
+    }
+
+    private static boolean isPrimitiveWidening(String from, String to) {
+        return switch (from) {
+            case "byte" -> Set.of("short", "int", "long", "float", "double").contains(to);
+            case "short", "char" -> Set.of("int", "long", "float", "double").contains(to);
+            case "int" -> Set.of("long", "float", "double").contains(to);
+            case "long" -> Set.of("float", "double").contains(to);
+            case "float" -> "double".equals(to);
+            default -> false;
+        };
+    }
+
+    private static boolean hasUnknownArgType(List<String> argTypes) {
+        if (argTypes == null) {
+            return false;
+        }
+        for (String t : argTypes) {
+            if (t == null || "?".equals(t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String formatCallLabel(String name, int argCount, List<String> argTypes) {
+        if (argTypes != null && !argTypes.isEmpty()) {
+            return name + "(" + String.join(", ", argTypes) + ")";
+        }
+        return name + "(" + (argCount >= 0 ? argCount + " args" : "?") + ")";
     }
 
     private boolean hasFieldInHierarchy(ArtifactApiMetadata jar, ClassApiMetadata start, String name) {

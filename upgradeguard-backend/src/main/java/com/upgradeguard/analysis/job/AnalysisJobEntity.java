@@ -213,6 +213,18 @@ public class AnalysisJobEntity {
         this.failureMessage = note;
     }
 
+    /**
+     * Releases a job claimed by a worker whose local executor rejected submission
+     * before execution began. Does not consume an application retry attempt.
+     */
+    public void releaseRejectedClaim() {
+        transitionTo(AnalysisJobStatus.QUEUED);
+        this.workerId = null;
+        this.currentStage = "QUEUED";
+        this.progressPercent = 0;
+        this.lastHeartbeatAt = Instant.now();
+    }
+
     public UUID getId() { return id; }
     public String getJobId() { return jobId; }
     public UUID getOwnerUserId() { return ownerUserId; }

@@ -143,4 +143,157 @@ class AnalysisJobConcurrencyIntegrationTest {
         AnalysisJobEntity reloadedCancel = jobRepository.findByJobId(cancelId).orElseThrow();
         assertEquals(AnalysisJobStatus.CANCELLED, reloadedCancel.getStatus());
     }
+
+    @Test
+    void rejectionReleaseIsolatesHealthyRunningJobAndPreventsRetryBurn() {
+        IssuedSession session = authService.register(
+                new RegisterRequest("rej-iso-" + UUID.randomUUID() + "@upgradeguard.dev",
+                        "VeryStrongPassword!2026", "Rejection Isolation"),
+                "127.0.0.11"
+        );
+        UUID ownerId = session.response().user().id();
+
+        String healthyId = "job-rej-h-" + UUID.randomUUID().toString().substring(0, 8);
+        AnalysisJobEntity healthy = new AnalysisJobEntity(healthyId, ownerId, null, null, null, null, "{}", 0, 3);
+        healthy.markRunning("worker-A");
+        jobRepository.saveAndFlush(healthy);
+        Instant healthyHeartbeat = jobRepository.findByJobId(healthyId).orElseThrow().getLastHeartbeatAt();
+
+        String rejectedId = "job-rej-b-" + UUID.randomUUID().toString().substring(0, 8);
+        AnalysisJobEntity rejected = new AnalysisJobEntity(rejectedId, ownerId, null, null, null, null, "{}", 0, 3);
+        rejected.markRunning("worker-B");
+        jobRepository.saveAndFlush(rejected);
+
+        // Worker B's rejection releases only Worker B's job without consuming a retry.
+        assertTrue(jobService.releaseRejectedJob(rejectedId, "worker-B"));
+
+        AnalysisJobEntity reloadedRejected = jobRepository.findByJobId(rejectedId).orElseThrow();
+        assertEquals(AnalysisJobStatus.QUEUED, reloadedRejected.getStatus());
+        assertEquals(0, reloadedRejected.getRetryCount());
+        assertEquals(null, reloadedRejected.getWorkerId());
+
+        // Worker A's healthy job remains untouched with identical workerId and heartbeat.
+        AnalysisJobEntity reloadedHealthy = jobRepository.findByJobId(healthyId).orElseThrow();
+        assertEquals(AnalysisJobStatus.RUNNING, reloadedHealthy.getStatus());
+        assertEquals("worker-A", reloadedHealthy.getWorkerId());
+        assertEquals(healthyHeartbeat, reloadedHealthy.getLastHeartbeatAt());
+
+        // Subsequent stale-lease recovery with positive duration leaves healthy job untouched.
+        int recovered = jobService.recoverStaleJobs(Duration.ofMinutes(5));
+        assertEquals(0, recovered);
+        assertEquals(AnalysisJobStatus.RUNNING, jobRepository.findByJobId(healthyId).orElseThrow().getStatus());
+    }
+
+    @Test
+    void concurrentRejectionAndCompletionNeverOverwritesCompletedOrCancelledState() throws Exception {
+        IssuedSession session = authService.register(
+                new RegisterRequest("rej-race-" + UUID.randomUUID() + "@upgradeguard.dev",
+                        "VeryStrongPassword!2026", "Rejection Race"),
+                "127.0.0.12"
+        );
+        UUID ownerId = session.response().user().id();
+
+        String doneId = "job-race-d-" + UUID.randomUUID().toString().substring(0, 8);
+        AnalysisJobEntity doneJob = new AnalysisJobEntity(doneId, ownerId, null, null, null, null, "{}", 0, 3);
+        doneJob.markRunning("worker-A");
+        doneJob.markCompleted("an-race-1");
+        jobRepository.saveAndFlush(doneJob);
+
+        String cancelId = "job-race-c-" + UUID.randomUUID().toString().substring(0, 8);
+        AnalysisJobEntity cancelJob = new AnalysisJobEntity(cancelId, ownerId, null, null, null, null, "{}", 0, 3);
+        cancelJob.markRunning("worker-B");
+        cancelJob.requestCancellation();
+        jobRepository.saveAndFlush(cancelJob);
+
+        // Concurrent release attempt on completed job fails safely.
+        assertEquals(false, jobService.releaseRejectedJob(doneId, "worker-A"));
+        assertEquals(AnalysisJobStatus.COMPLETED, jobRepository.findByJobId(doneId).orElseThrow().getStatus());
+
+        // Concurrent release attempt on CANCEL_REQUESTED honors cancellation and never requeues.
+        assertEquals(false, jobService.releaseRejectedJob(cancelId, "worker-B"));
+        assertEquals(AnalysisJobStatus.CANCELLED, jobRepository.findByJobId(cancelId).orElseThrow().getStatus());
+    }
+
+    @Test
+    void multipleWorkersUnderRejectionSaturationNeverDuplicateOrStrandJobs() throws Exception {
+        IssuedSession session = authService.register(
+                new RegisterRequest("rej-sat-" + UUID.randomUUID() + "@upgradeguard.dev",
+                        "VeryStrongPassword!2026", "Rejection Saturation"),
+                "127.0.0.13"
+        );
+        UUID ownerId = session.response().user().id();
+
+        int jobCount = 6;
+        Set<String> jobIds = new HashSet<>();
+        for (int i = 0; i < jobCount; i++) {
+            String jid = "job-sat-" + UUID.randomUUID().toString().substring(0, 8);
+            jobIds.add(jid);
+            jobRepository.saveAndFlush(new AnalysisJobEntity(
+                    jid, ownerId, null, null, null, null, "{}", 0, 3
+            ));
+        }
+
+        // First wave: 3 workers claim and simulate executor rejection, releasing only their own claimed jobs.
+        CountDownLatch wave1Gate = new CountDownLatch(1);
+        ExecutorService wave1Pool = Executors.newFixedThreadPool(3);
+        try {
+            List<Future<?>> futures = new ArrayList<>();
+            for (int w = 0; w < 3; w++) {
+                final String workerId = "sat-worker-" + w;
+                futures.add(wave1Pool.submit(() -> {
+                    wave1Gate.await();
+                    Optional<AnalysisJobEntity> claimed = jobService.claimNextJob(workerId);
+                    if (claimed.isPresent()) {
+                        assertTrue(jobService.releaseRejectedJob(claimed.get().getJobId(), workerId));
+                    }
+                    return null;
+                }));
+            }
+            wave1Gate.countDown();
+            for (Future<?> f : futures) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            wave1Pool.shutdownNow();
+        }
+
+        // All jobs must still be QUEUED with retryCount == 0 (none stranded, none burned a retry).
+        for (String jid : jobIds) {
+            AnalysisJobEntity j = jobRepository.findByJobId(jid).orElseThrow();
+            assertEquals(AnalysisJobStatus.QUEUED, j.getStatus());
+            assertEquals(0, j.getRetryCount());
+        }
+
+        // Second wave: 4 workers claim all jobs with zero duplicates.
+        CountDownLatch wave2Gate = new CountDownLatch(1);
+        List<String> claimedInWave2 = Collections.synchronizedList(new ArrayList<>());
+        ExecutorService wave2Pool = Executors.newFixedThreadPool(4);
+        try {
+            List<Future<?>> futures = new ArrayList<>();
+            for (int w = 0; w < 4; w++) {
+                final String workerId = "ok-worker-" + w;
+                futures.add(wave2Pool.submit(() -> {
+                    wave2Gate.await();
+                    while (true) {
+                        Optional<AnalysisJobEntity> claimed = jobService.claimNextJob(workerId);
+                        if (claimed.isEmpty()) {
+                            break;
+                        }
+                        claimedInWave2.add(claimed.get().getJobId());
+                    }
+                    return null;
+                }));
+            }
+            wave2Gate.countDown();
+            for (Future<?> f : futures) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            wave2Pool.shutdownNow();
+        }
+
+        Set<String> uniqueWave2 = new HashSet<>(claimedInWave2);
+        assertEquals(claimedInWave2.size(), uniqueWave2.size(), "No job may be claimed twice after rejection release");
+        assertTrue(uniqueWave2.containsAll(jobIds), "Every released job must be re-eligible and claimed");
+    }
 }

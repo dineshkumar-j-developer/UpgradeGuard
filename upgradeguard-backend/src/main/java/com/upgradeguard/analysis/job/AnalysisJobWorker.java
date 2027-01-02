@@ -100,12 +100,26 @@ public class AnalysisJobWorker {
             try {
                 executionPool.execute(() -> jobService.executeClaimedJob(job));
             } catch (RejectedExecutionException ex) {
-                log.warn("Execution pool full after claiming job {}; resetting via stale-lease recovery.", job.getJobId());
-                jobService.recoverStaleJobs(Duration.ZERO);
+                boolean released = jobService.releaseRejectedJob(job.getJobId(), workerId);
+                if (released) {
+                    log.warn("Execution pool rejected job {} (workerId={}); released back to QUEUED without consuming a retry.",
+                            job.getJobId(), workerId);
+                } else {
+                    log.warn("Execution pool rejected job {} (workerId={}); claim was already changed or cancelled and was not overwritten.",
+                            job.getJobId(), workerId);
+                }
             }
         } catch (Exception e) {
             log.warn("AnalysisJobWorker poll error: {}", e.getMessage());
         }
+    }
+
+    String getWorkerId() {
+        return workerId;
+    }
+
+    void setExecutionPool(ThreadPoolExecutor executionPool) {
+        this.executionPool = executionPool;
     }
 
     @PreDestroy

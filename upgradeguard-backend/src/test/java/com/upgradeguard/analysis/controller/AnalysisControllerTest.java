@@ -21,17 +21,22 @@ import com.upgradeguard.upgrade.service.UpgradeSimulationService;
 import com.upgradeguard.validation.service.ContainerCommandExecutor;
 import com.upgradeguard.validation.service.DockerMavenValidationRunner;
 import com.upgradeguard.validation.service.DockerValidationCommandBuilder;
+import com.upgradeguard.security.AuthenticatedUser;
 import com.upgradeguard.validation.service.ValidationResultClassifier;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -39,10 +44,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class AnalysisControllerTest {
 
+    private static final AuthenticatedUser TEST_USER = new AuthenticatedUser(
+            UUID.fromString("00000000-0000-0000-0000-0000000000a1"),
+            "owner@example.com", "hash", "Owner", "USER", true
+    );
+
     @TempDir
     Path localRepo;
 
     private MockMvc mockMvc;
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
 
     @BeforeEach
     void setUp() {
@@ -119,6 +134,10 @@ class AnalysisControllerTest {
                 }
                 """.formatted(escapedRepo);
 
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(TEST_USER, null, TEST_USER.getAuthorities())
+        );
+
         mockMvc.perform(post("/api/analysis/run")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -132,10 +151,23 @@ class AnalysisControllerTest {
 
     @Test
     void shouldRejectInvalidAnalysisRequest() throws Exception {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(TEST_USER, null, TEST_USER.getAuthorities())
+        );
         mockMvc.perform(post("/api/analysis/run")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"upgrades\":[]}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.title").value("Validation Failed"));
+    }
+
+    @Test
+    void shouldRejectUnauthenticatedAnalysisRun() throws Exception {
+        SecurityContextHolder.clearContext();
+        mockMvc.perform(post("/api/analysis/run")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"upgrades\":[{\"groupId\":\"com.test\",\"artifactId\":\"lib\",\"targetVersion\":\"2.0\"}]}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
     }
 }

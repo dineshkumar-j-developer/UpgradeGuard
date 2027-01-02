@@ -1,14 +1,16 @@
 package com.upgradeguard.repository.service;
 
 import com.upgradeguard.common.exception.ProjectNotFoundException;
+import com.upgradeguard.project.repository.ProjectRepository;
 import com.upgradeguard.repository.dto.RepositoryConnectionResponse;
 import com.upgradeguard.repository.entity.RepositoryConnection;
 import com.upgradeguard.repository.repository.RepositoryConnectionRepository;
-import com.upgradeguard.project.repository.ProjectRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -25,15 +27,13 @@ public class RepositoryConnectionService {
         this.projectRepository = projectRepository;
     }
 
+    @Transactional
     public RepositoryConnectionResponse connectRepository(
+            UUID ownerUserId,
             UUID projectId,
             String repositoryUrl
     ) {
-        if (!projectRepository.existsById(projectId)) {
-            throw new ProjectNotFoundException(
-                    "Project not found with ID: " + projectId
-            );
-        }
+        requireOwnedProject(ownerUserId, projectId);
 
         validateGitHubUrl(repositoryUrl);
 
@@ -49,19 +49,24 @@ public class RepositoryConnectionService {
         return mapToResponse(savedConnection);
     }
 
+    @Transactional(readOnly = true)
     public List<RepositoryConnectionResponse> getRepositoriesByProject(
+            UUID ownerUserId,
             UUID projectId
     ) {
-        if (!projectRepository.existsById(projectId)) {
-            throw new ProjectNotFoundException(
-                    "Project not found with ID: " + projectId
-            );
-        }
+        requireOwnedProject(ownerUserId, projectId);
 
         return repositoryConnectionRepository.findByProjectId(projectId)
                 .stream()
                 .map(this::mapToResponse)
                 .toList();
+    }
+
+    private void requireOwnedProject(UUID ownerUserId, UUID projectId) {
+        Objects.requireNonNull(ownerUserId, "ownerUserId is required");
+        if (!projectRepository.existsByIdAndOwnerUserIdAndDeletedAtIsNull(projectId, ownerUserId)) {
+            throw new ProjectNotFoundException("Project not found: " + projectId);
+        }
     }
 
     private void validateGitHubUrl(String repositoryUrl) {

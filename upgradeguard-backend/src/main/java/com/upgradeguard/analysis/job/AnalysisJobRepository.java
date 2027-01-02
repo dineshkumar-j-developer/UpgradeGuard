@@ -17,6 +17,10 @@ public interface AnalysisJobRepository extends JpaRepository<AnalysisJobEntity, 
 
     Optional<AnalysisJobEntity> findByJobId(String jobId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT j FROM AnalysisJobEntity j WHERE j.jobId = :jobId")
+    Optional<AnalysisJobEntity> findByJobIdForUpdate(@Param("jobId") String jobId);
+
     Optional<AnalysisJobEntity> findByJobIdAndOwnerUserId(String jobId, UUID ownerUserId);
 
     Page<AnalysisJobEntity> findByOwnerUserIdOrderByCreatedAtDesc(UUID ownerUserId, Pageable pageable);

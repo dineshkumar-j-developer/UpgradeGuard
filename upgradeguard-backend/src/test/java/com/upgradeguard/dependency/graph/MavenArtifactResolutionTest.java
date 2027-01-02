@@ -9,6 +9,12 @@ import com.upgradeguard.impact.analyzer.dto.ArtifactApiMetadata;
 import com.upgradeguard.impact.analyzer.dto.CompatibilityStatus;
 import com.upgradeguard.impact.analyzer.dto.SourceCodeAnalysisResult;
 import com.upgradeguard.impact.risk.dto.ConfidenceLevel;
+import org.eclipse.aether.artifact.DefaultArtifact;
+import org.eclipse.aether.repository.RemoteRepository;
+import org.eclipse.aether.resolution.ArtifactResolutionException;
+import org.eclipse.aether.resolution.ArtifactResult;
+import org.eclipse.aether.transfer.ArtifactNotFoundException;
+import org.eclipse.aether.transfer.ArtifactTransferException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -234,6 +240,77 @@ class MavenArtifactResolutionTest {
         );
         assertFalse(res.isResolved());
         assertEquals(ArtifactResolutionFailureCategory.REPOSITORY_UNAVAILABLE, res.failureCategory());
+    }
+
+    @Test
+    void shouldClassifyMissingArtifactAsNotFoundEvenWhenRemotePathContainsHttpStatusDigits() throws IOException {
+        Path localRepo = tempDir.resolve("m2-cache-status-digits");
+        Path remoteRepo = tempDir.resolve("m2-remote-401-403-500-502-503-504");
+        Files.createDirectories(localRepo);
+        Files.createDirectories(remoteRepo);
+
+        MavenResolverConfiguration onlineConfig = new MavenResolverConfiguration(
+                localRepo,
+                List.of(new MavenResolverConfiguration.RemoteRepositoryConfig(
+                        "test-status-digits",
+                        "default",
+                        remoteRepo.toUri().toString()
+                )),
+                false
+        );
+
+        ArtifactResolutionResult absent = resolver.resolveArtifact(
+                new ArtifactCoordinate("com.remote", "rlib", "jar", "", "9.9.9"),
+                onlineConfig
+        );
+        assertFalse(absent.isResolved());
+        assertEquals(ArtifactResolutionFailureCategory.NOT_FOUND, absent.failureCategory());
+    }
+
+    @Test
+    void shouldClassifyTransferStatusCodesAccuratelyWithoutMatchingPathDigits() {
+        DefaultArtifact artifact = new DefaultArtifact("com.example:lib:jar:1.0");
+        RemoteRepository repo = new RemoteRepository.Builder("central", "default", "https://repo.example.com").build();
+
+        ArtifactNotFoundException notFoundWithPathDigits = new ArtifactNotFoundException(
+                artifact, repo,
+                "Could not find artifact com.example:lib:jar:1.0 in test (file:///tmp/junit-503401403500/repo/)"
+        );
+        assertEquals(
+                ArtifactResolutionFailureCategory.NOT_FOUND,
+                resolver.classifyResolutionFailure(wrap(notFoundWithPathDigits))
+        );
+
+        ArtifactTransferException unavailable = new ArtifactTransferException(
+                artifact, repo,
+                "Could not transfer artifact com.example:lib:jar:1.0 from/to central: status code: 503, reason phrase: Service Unavailable"
+        );
+        assertEquals(
+                ArtifactResolutionFailureCategory.REPOSITORY_UNAVAILABLE,
+                resolver.classifyResolutionFailure(wrap(unavailable))
+        );
+
+        ArtifactTransferException authFailed = new ArtifactTransferException(
+                artifact, repo,
+                "Could not transfer artifact com.example:lib:jar:1.0 from/to central: HTTP Status: 401 Unauthorized"
+        );
+        assertEquals(
+                ArtifactResolutionFailureCategory.AUTHENTICATION_FAILED,
+                resolver.classifyResolutionFailure(wrap(authFailed))
+        );
+
+        ArtifactTransferException transferWithPathDigitsOnly = new ArtifactTransferException(
+                artifact, repo,
+                "Could not transfer artifact com.example:lib:jar:1.503.0 from/to test (file:///tmp/junit-502504/repo/)"
+        );
+        assertEquals(
+                ArtifactResolutionFailureCategory.UNKNOWN,
+                resolver.classifyResolutionFailure(wrap(transferWithPathDigitsOnly))
+        );
+    }
+
+    private static ArtifactResolutionException wrap(Throwable cause) {
+        return new ArtifactResolutionException(List.<ArtifactResult>of(), "Resolution failed", cause);
     }
 
     private Path installCompiledJar(

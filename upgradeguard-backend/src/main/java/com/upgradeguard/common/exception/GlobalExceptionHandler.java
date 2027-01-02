@@ -123,21 +123,56 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<ProblemDetail> handleIllegalArgument(
-            IllegalArgumentException exception
+    public ResponseEntity<?> handleIllegalArgument(
+            IllegalArgumentException exception,
+            HttpServletRequest request
     ) {
+        String safeMessage = sanitizeClientMessage(
+                exception.getMessage(),
+                "Invalid request."
+        );
+        if (isV1Api(request)) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(ErrorEnvelope.of("BAD_REQUEST", safeMessage, List.of()));
+        }
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST,
-                DependencyContextGraphApiService.sanitize(exception.getMessage())
+                safeMessage
         );
         problem.setTitle("Invalid Request");
         return ResponseEntity.badRequest().body(problem);
     }
 
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<ProblemDetail> handleUnreadableMessage(
-            HttpMessageNotReadableException exception
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<?> handleIllegalState(
+            IllegalStateException exception,
+            HttpServletRequest request
     ) {
+        String safeMessage = sanitizeClientMessage(
+                exception.getMessage(),
+                "The requested operation conflicts with the current resource state."
+        );
+        if (isV1Api(request)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(ErrorEnvelope.of("CONFLICT", safeMessage, List.of()));
+        }
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT,
+                safeMessage
+        );
+        problem.setTitle("Conflict");
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<?> handleUnreadableMessage(
+            HttpMessageNotReadableException exception,
+            HttpServletRequest request
+    ) {
+        if (isV1Api(request)) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(ErrorEnvelope.of("BAD_REQUEST", "Malformed JSON request body.", List.of()));
+        }
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST,
                 "Malformed JSON request body."
@@ -147,38 +182,84 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(AnalysisNotFoundException.class)
-    public ResponseEntity<ProblemDetail> handleAnalysisNotFound(
-            AnalysisNotFoundException exception
+    public ResponseEntity<?> handleAnalysisNotFound(
+            AnalysisNotFoundException exception,
+            HttpServletRequest request
     ) {
+        String safeMessage = sanitizeClientMessage(
+                exception.getMessage(),
+                "Analysis not found."
+        );
+        if (isV1Api(request)) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(ErrorEnvelope.of("NOT_FOUND", safeMessage, List.of()));
+        }
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.NOT_FOUND,
-                exception.getMessage()
+                safeMessage
         );
         problem.setTitle("Analysis Not Found");
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
     }
 
     @ExceptionHandler(AnalysisPersistenceException.class)
-    public ResponseEntity<ProblemDetail> handleAnalysisPersistenceFailure(
-            AnalysisPersistenceException exception
+    public ResponseEntity<?> handleAnalysisPersistenceFailure(
+            AnalysisPersistenceException exception,
+            HttpServletRequest request
     ) {
+        log.error("Analysis persistence failure: {}", sanitize(exception.getMessage()));
+        String safeMessage = "Analysis persistence failed.";
+        if (isV1Api(request)) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(ErrorEnvelope.of("INTERNAL_ERROR", safeMessage, List.of()));
+        }
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.INTERNAL_SERVER_ERROR,
-                DependencyContextGraphApiService.sanitize(exception.getMessage())
+                safeMessage
         );
         problem.setTitle("Analysis Persistence Failed");
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(problem);
     }
 
     @ExceptionHandler(IOException.class)
-    public ResponseEntity<ProblemDetail> handleIoException(
-            IOException exception
+    public ResponseEntity<?> handleIoException(
+            IOException exception,
+            HttpServletRequest request
     ) {
+        log.error("Infrastructure or IO failure: {}", sanitize(exception.getMessage()));
+        if (isV1Api(request)) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .body(ErrorEnvelope.of("BAD_GATEWAY", "An upstream infrastructure or I/O error occurred.", List.of()));
+        }
+        String legacySafe = exception.getMessage() == null || exception.getMessage().isBlank()
+                ? "An upstream infrastructure or I/O error occurred."
+                : FS_PATH_PATTERN.matcher(
+                        DependencyContextGraphApiService.sanitize(exception.getMessage())
+                ).replaceAll("[REDACTED_PATH]");
+        if (SQL_OR_CLASS_PATTERN.matcher(legacySafe).find()) {
+            legacySafe = "An upstream infrastructure or I/O error occurred.";
+        }
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_GATEWAY,
-                DependencyContextGraphApiService.sanitize(exception.getMessage())
+                legacySafe
         );
         problem.setTitle("Infrastructure or IO Failure");
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(problem);
+    }
+
+    private static final Pattern FS_PATH_PATTERN = Pattern.compile("([A-Za-z]:\\\\[^\\s\"']+|/(?:Users|home|var|tmp|opt|etc|app)/[^\\s\"']+)");
+    private static final Pattern SQL_OR_CLASS_PATTERN = Pattern.compile(
+            "(?i)(select\\s+.+\\s+from|insert\\s+into|update\\s+.+\\s+set|delete\\s+from|sqlexception|jdbc:|org\\.postgresql|org\\.hibernate|java\\.lang\\.|at\\s+[a-z0-9_.]+\\()"
+    );
+
+    private static String sanitizeClientMessage(String input, String fallback) {
+        if (input == null || input.isBlank()) {
+            return fallback;
+        }
+        String sanitized = DependencyContextGraphApiService.sanitize(sanitize(input));
+        if (SQL_OR_CLASS_PATTERN.matcher(sanitized).find()) {
+            return fallback;
+        }
+        return FS_PATH_PATTERN.matcher(sanitized).replaceAll("[REDACTED_PATH]");
     }
 }

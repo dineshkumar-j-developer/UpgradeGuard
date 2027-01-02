@@ -17,11 +17,21 @@ import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.body.RecordDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.AnnotationExpr;
+import com.github.javaparser.ast.expr.ArrayCreationExpr;
+import com.github.javaparser.ast.expr.BooleanLiteralExpr;
+import com.github.javaparser.ast.expr.CastExpr;
+import com.github.javaparser.ast.expr.CharLiteralExpr;
+import com.github.javaparser.ast.expr.ClassExpr;
+import com.github.javaparser.ast.expr.DoubleLiteralExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.FieldAccessExpr;
+import com.github.javaparser.ast.expr.IntegerLiteralExpr;
+import com.github.javaparser.ast.expr.LongLiteralExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.NameExpr;
+import com.github.javaparser.ast.expr.NullLiteralExpr;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
+import com.github.javaparser.ast.expr.StringLiteralExpr;
 import com.github.javaparser.ast.expr.VariableDeclarationExpr;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.upgradeguard.dependency.dto.DiagnosticResponse;
@@ -403,26 +413,27 @@ public class SourceCodeAnalyzer {
             }
         }
 
-        // Build variable/field/parameter simple type table for intra-file receiver resolution.
+        // Build variable/field/parameter type table (preserving array dimensions) for intra-file receiver & argument resolution.
         Map<String, String> variableTypes = new LinkedHashMap<>();
         cu.findAll(FieldDeclaration.class).forEach(fd -> {
-            String resolvedType = resolveTypeName(fd.getElementType().asString(), packageName, simpleToFqcn);
-            if (resolvedType != null) {
-                for (VariableDeclarator vd : fd.getVariables()) {
+            for (VariableDeclarator vd : fd.getVariables()) {
+                String resolvedType = resolveTypeNameWithArrays(vd.getType().asString(), simpleToFqcn);
+                if (resolvedType != null) {
                     variableTypes.putIfAbsent(vd.getNameAsString(), resolvedType);
                 }
             }
         });
         cu.findAll(Parameter.class).forEach(p -> {
-            String resolvedType = resolveTypeName(p.getType().asString(), packageName, simpleToFqcn);
+            String rawType = p.getType().asString() + (p.isVarArgs() ? "[]" : "");
+            String resolvedType = resolveTypeNameWithArrays(rawType, simpleToFqcn);
             if (resolvedType != null) {
                 variableTypes.putIfAbsent(p.getNameAsString(), resolvedType);
             }
         });
         cu.findAll(VariableDeclarationExpr.class).forEach(vde -> {
-            String resolvedType = resolveTypeName(vde.getElementType().asString(), packageName, simpleToFqcn);
-            if (resolvedType != null) {
-                for (VariableDeclarator vd : vde.getVariables()) {
+            for (VariableDeclarator vd : vde.getVariables()) {
+                String resolvedType = resolveTypeNameWithArrays(vd.getType().asString(), simpleToFqcn);
+                if (resolvedType != null) {
                     variableTypes.putIfAbsent(vd.getNameAsString(), resolvedType);
                 }
             }
@@ -456,10 +467,11 @@ public class SourceCodeAnalyzer {
             ));
         }
 
-        // Extract constructor invocations.
+        // Extract constructor invocations with inferred argument types.
         for (ObjectCreationExpr oce : cu.findAll(ObjectCreationExpr.class)) {
             String raw = oce.getType().getNameWithScope();
             String resolved = resolveTypeName(raw, packageName, simpleToFqcn);
+            List<String> argTypes = inferArgumentTypes(oce.getArguments(), variableTypes, simpleToFqcn);
             references.add(new SourceReference(
                     SourceReferenceKind.CONSTRUCTOR_INVOCATION,
                     relFile, lineOf(oce), colOf(oce),
@@ -469,27 +481,33 @@ public class SourceCodeAnalyzer {
                     oce.getArguments().size(),
                     oce.toString().trim(),
                     resolved,
-                    resolved != null
+                    resolved != null,
+                    argTypes,
+                    false
             ));
         }
 
-        // Extract method invocations.
+        // Extract method invocations with inferred argument types and static/instance target tracking.
         for (MethodCallExpr mce : cu.findAll(MethodCallExpr.class)) {
             String methodName = mce.getNameAsString();
             int argCount = mce.getArguments().size();
+            List<String> argTypes = inferArgumentTypes(mce.getArguments(), variableTypes, simpleToFqcn);
             String owner = null;
             boolean resolved = false;
+            boolean staticTarget = false;
 
             if (mce.getScope().isPresent()) {
                 Expression scope = mce.getScope().get();
                 if (scope instanceof NameExpr ne) {
                     String scopeName = ne.getNameAsString();
                     if (variableTypes.containsKey(scopeName)) {
-                        owner = variableTypes.get(scopeName);
+                        owner = stripArrays(variableTypes.get(scopeName));
                         resolved = true;
+                        staticTarget = false;
                     } else if (simpleToFqcn.containsKey(scopeName)) {
                         owner = simpleToFqcn.get(scopeName);
                         resolved = true;
+                        staticTarget = true;
                     } else {
                         owner = scopeName;
                     }
@@ -499,6 +517,7 @@ public class SourceCodeAnalyzer {
                     if (resolvedScope != null) {
                         owner = resolvedScope;
                         resolved = true;
+                        staticTarget = true;
                     } else {
                         owner = rawScope;
                     }
@@ -507,6 +526,7 @@ public class SourceCodeAnalyzer {
                     if (resolvedType != null) {
                         owner = resolvedType;
                         resolved = true;
+                        staticTarget = false;
                     } else {
                         owner = oce.getType().getNameWithScope();
                     }
@@ -516,6 +536,7 @@ public class SourceCodeAnalyzer {
             } else if (staticMemberToOwner.containsKey(methodName)) {
                 owner = staticMemberToOwner.get(methodName);
                 resolved = true;
+                staticTarget = true;
             }
 
             references.add(new SourceReference(
@@ -527,7 +548,9 @@ public class SourceCodeAnalyzer {
                     argCount,
                     truncate(mce.toString().trim(), 200),
                     resolved ? owner : null,
-                    resolved
+                    resolved,
+                    argTypes,
+                    staticTarget
             ));
         }
 
@@ -606,6 +629,127 @@ public class SourceCodeAnalyzer {
             a.getFullyQualifiedName().ifPresentOrElse(out::add,
                     () -> out.add(prefixPackage(packageName, a.getNameAsString())));
         }
+    }
+
+    private static final Set<String> JAVA_LANG_TYPES = Set.of(
+            "Object", "String", "CharSequence", "Comparable", "Iterable", "Class", "Void",
+            "Boolean", "Byte", "Short", "Character", "Integer", "Long", "Float", "Double",
+            "Number", "Throwable", "Exception", "RuntimeException", "Error", "Enum", "StringBuilder"
+    );
+
+    private static final Set<String> PRIMITIVE_TYPES = Set.of(
+            "boolean", "byte", "short", "char", "int", "long", "float", "double", "void"
+    );
+
+    private List<String> inferArgumentTypes(
+            List<Expression> arguments,
+            Map<String, String> variableTypes,
+            Map<String, String> simpleToFqcn
+    ) {
+        if (arguments == null || arguments.isEmpty()) {
+            return List.of();
+        }
+        List<String> inferred = new ArrayList<>(arguments.size());
+        for (Expression expr : arguments) {
+            inferred.add(inferExpressionType(expr, variableTypes, simpleToFqcn));
+        }
+        return inferred;
+    }
+
+    private String inferExpressionType(
+            Expression expr,
+            Map<String, String> variableTypes,
+            Map<String, String> simpleToFqcn
+    ) {
+        if (expr == null) {
+            return "?";
+        }
+        if (expr instanceof StringLiteralExpr) {
+            return "java.lang.String";
+        }
+        if (expr instanceof CharLiteralExpr) {
+            return "char";
+        }
+        if (expr instanceof BooleanLiteralExpr) {
+            return "boolean";
+        }
+        if (expr instanceof IntegerLiteralExpr) {
+            return "int";
+        }
+        if (expr instanceof LongLiteralExpr) {
+            return "long";
+        }
+        if (expr instanceof DoubleLiteralExpr dle) {
+            String v = dle.getValue();
+            return (v.endsWith("f") || v.endsWith("F")) ? "float" : "double";
+        }
+        if (expr instanceof NullLiteralExpr) {
+            return "null";
+        }
+        if (expr instanceof ClassExpr) {
+            return "java.lang.Class";
+        }
+        if (expr instanceof NameExpr ne) {
+            return variableTypes.getOrDefault(ne.getNameAsString(), "?");
+        }
+        if (expr instanceof ObjectCreationExpr oce) {
+            String resolved = resolveTypeNameWithArrays(oce.getType().getNameWithScope(), simpleToFqcn);
+            return resolved != null ? resolved : "?";
+        }
+        if (expr instanceof ArrayCreationExpr ace) {
+            String elem = resolveTypeNameWithArrays(ace.getElementType().asString(), simpleToFqcn);
+            if (elem == null) {
+                return "?";
+            }
+            int dims = Math.max(1, ace.getLevels().size());
+            return elem + "[]".repeat(dims);
+        }
+        if (expr instanceof CastExpr ce) {
+            String resolved = resolveTypeNameWithArrays(ce.getType().asString(), simpleToFqcn);
+            return resolved != null ? resolved : "?";
+        }
+        return "?";
+    }
+
+    private String resolveTypeNameWithArrays(String rawType, Map<String, String> simpleToFqcn) {
+        if (rawType == null || rawType.isBlank()) {
+            return null;
+        }
+        String cleaned = rawType.trim();
+        int dims = 0;
+        while (cleaned.endsWith("[]")) {
+            dims++;
+            cleaned = cleaned.substring(0, cleaned.length() - 2).trim();
+        }
+        int genericIdx = cleaned.indexOf('<');
+        if (genericIdx >= 0) {
+            cleaned = cleaned.substring(0, genericIdx).trim();
+        }
+        if (cleaned.isEmpty()) {
+            return null;
+        }
+        String base;
+        if (PRIMITIVE_TYPES.contains(cleaned) || cleaned.contains(".")) {
+            base = cleaned;
+        } else if (simpleToFqcn.containsKey(cleaned)) {
+            base = simpleToFqcn.get(cleaned);
+        } else if (JAVA_LANG_TYPES.contains(cleaned)) {
+            base = "java.lang." + cleaned;
+        } else {
+            return null;
+        }
+        return base + "[]".repeat(dims);
+    }
+
+    private static String stripArrays(String type) {
+        if (type == null) {
+            return null;
+        }
+        String cleaned = type;
+        while (cleaned.endsWith("[]")) {
+            cleaned = cleaned.substring(0, cleaned.length() - 2);
+        }
+        return cleaned;
     }
 
     private String resolveTypeName(String rawType, String packageName, Map<String, String> simpleToFqcn) {

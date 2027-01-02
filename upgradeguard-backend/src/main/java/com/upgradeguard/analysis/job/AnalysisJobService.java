@@ -260,11 +260,48 @@ public class AnalysisJobService {
     }
 
     /**
+     * Safely releases a single job whose claim could not be submitted to the worker's
+     * executor. Uses a pessimistic row lock and verifies that the job is still owned
+     * by {@code workerId} so concurrent completion, cancellation, or reassignment
+     * is never overwritten.
+     *
+     * @return {@code true} if the job was returned to {@code QUEUED}, {@code false} otherwise
+     */
+    @Transactional
+    public boolean releaseRejectedJob(String jobId, String workerId) {
+        if (jobId == null || jobId.isBlank() || workerId == null || workerId.isBlank()) {
+            return false;
+        }
+        Optional<AnalysisJobEntity> opt = jobRepository.findByJobIdForUpdate(jobId);
+        if (opt.isEmpty()) {
+            return false;
+        }
+        AnalysisJobEntity job = opt.get();
+        if (!workerId.equals(job.getWorkerId())) {
+            return false;
+        }
+        if (job.getStatus() == AnalysisJobStatus.RUNNING) {
+            job.releaseRejectedClaim();
+            jobRepository.saveAndFlush(job);
+            return true;
+        }
+        if (job.getStatus() == AnalysisJobStatus.CANCEL_REQUESTED) {
+            job.confirmCancelled();
+            jobRepository.saveAndFlush(job);
+            return false;
+        }
+        return false;
+    }
+
+    /**
      * Detects RUNNING/CANCEL_REQUESTED jobs whose heartbeat exceeded {@code leaseDuration}.
      * Re-queues eligible interrupted jobs so queued/in-flight work survives crashes and restarts.
      */
     @Transactional
     public int recoverStaleJobs(Duration leaseDuration) {
+        if (leaseDuration == null || leaseDuration.isZero() || leaseDuration.isNegative()) {
+            throw new IllegalArgumentException("leaseDuration must be positive.");
+        }
         Instant staleBefore = Instant.now().minus(leaseDuration);
         List<AnalysisJobEntity> stale = jobRepository.findStaleActiveJobs(staleBefore);
         int recovered = 0;

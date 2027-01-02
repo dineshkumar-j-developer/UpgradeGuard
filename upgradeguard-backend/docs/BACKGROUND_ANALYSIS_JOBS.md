@@ -25,6 +25,8 @@ Statuses: `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCEL_REQUESTED`, `CANCE
   - `upgradeguard.worker.poll-interval-ms` (default `2000`)
   - `upgradeguard.worker.lease-seconds` (default `120`)
 - Workers claim jobs atomically using `@Lock(LockModeType.PESSIMISTIC_WRITE)` (`findQueuedForClaim`) so duplicate execution across concurrent workers is prevented.
+- **Executor Rejection Handling (Milestone 2B)**: If a worker's bounded `ThreadPoolExecutor` throws `RejectedExecutionException` after claiming a job, `AnalysisJobWorker` calls `AnalysisJobService.releaseRejectedJob(jobId, workerId)` instead of global stale-job recovery. Using a `PESSIMISTIC_WRITE` row lock (`findByJobIdForUpdate`), only that specific job is released back to `QUEUED` (without incrementing `retryCount`) if and only if it is still owned by `workerId` and still `RUNNING`. If the job transitioned to `CANCEL_REQUESTED`, cancellation is confirmed (`CANCELLED`) rather than resurrecting the job. Completed, failed, cancelled, or reassigned claims are never overwritten, and healthy active jobs on other workers remain completely untouched.
+- **Stale-Job Recovery**: `AnalysisJobService.recoverStaleJobs(Duration leaseDuration)` rejects zero or negative durations (`IllegalArgumentException`) and recovers only jobs whose heartbeat genuinely exceeded the configured positive lease duration (`WORKER_LEASE_SECONDS`).
 - Jobs execute via the existing `AnalysisOrchestrationService.runAnalysis(request, ownerUserId, progressListener)` — no analysis logic is duplicated.
 
 ## Progress Tracking

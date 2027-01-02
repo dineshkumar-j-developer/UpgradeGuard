@@ -1,15 +1,17 @@
 
 package com.upgradeguard.project.controller;
 
-import com.upgradeguard.project.dto.ProjectRequest;
+import com.upgradeguard.common.exception.UnauthorizedException;
+import com.upgradeguard.project.dto.ProjectResponse;
 import com.upgradeguard.project.service.ProjectService;
+import com.upgradeguard.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
-import com.upgradeguard.project.dto.ProjectResponse;
 
 import java.util.List;
 import java.util.UUID;
@@ -25,9 +27,12 @@ public class ProjectController {
     }
 
     @PostMapping
-    public ResponseEntity<ProjectResponse> createProject(@Valid @RequestBody ProjectRequest request) {
-
+    public ResponseEntity<ProjectResponse> createProject(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @Valid @RequestBody ProjectRequest request
+    ) {
         ProjectResponse project = projectService.createProject(
+                requireUserId(user),
                 request.name(),
                 request.description(),
                 request.repositoryUrl()
@@ -37,21 +42,28 @@ public class ProjectController {
     }
 
     @GetMapping
-    public ResponseEntity<List<ProjectResponse>> getAllProjects() {
-        return ResponseEntity.ok(projectService.getAllProjects());
+    public ResponseEntity<List<ProjectResponse>> getAllProjects(
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        return ResponseEntity.ok(projectService.getAllProjects(requireUserId(user)));
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<ProjectResponse> getProjectById(@PathVariable UUID id) {
-        return ResponseEntity.ok(projectService.getProjectById(id));
+    public ResponseEntity<ProjectResponse> getProjectById(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @PathVariable UUID id
+    ) {
+        return ResponseEntity.ok(projectService.getProjectById(requireUserId(user), id));
     }
 
     @PutMapping("/{id}")
     public ResponseEntity<ProjectResponse> updateProject(
+            @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable UUID id,
             @Valid @RequestBody ProjectRequest request
     ) {
         ProjectResponse updatedProject = projectService.updateProject(
+                requireUserId(user),
                 id,
                 request.name(),
                 request.description(),
@@ -62,11 +74,20 @@ public class ProjectController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteProject(@PathVariable UUID id) {
-        projectService.deleteProject(id);
+    public ResponseEntity<Void> deleteProject(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @PathVariable UUID id
+    ) {
+        projectService.deleteProject(requireUserId(user), id);
         return ResponseEntity.noContent().build();
     }
 
+    private static UUID requireUserId(AuthenticatedUser user) {
+        if (user == null || user.id() == null) {
+            throw new UnauthorizedException("Authentication is required.");
+        }
+        return user.id();
+    }
 
     public record ProjectRequest(
 

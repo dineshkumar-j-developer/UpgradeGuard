@@ -49,6 +49,13 @@ public class Project {
         this.description = description;
     }
 
+    public Project(UUID ownerUserId, String name, String description, String repositoryUrl) {
+        this.ownerUserId = ownerUserId;
+        this.name = name;
+        this.description = description;
+        this.repositoryUrl = repositoryUrl;
+    }
+
     @PrePersist
     protected void onCreate() {
         Instant now = Instant.now();
