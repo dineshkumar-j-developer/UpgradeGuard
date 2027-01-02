@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiClientError } from '../api/client';
+import { Button, ErrorBanner, Input } from '../components/ui';
 import { useAuth } from '../context/useAuth';
 
 export function LoginPage() {
@@ -26,25 +27,48 @@ export function LoginPage() {
   };
 
   return (
-    <div style={{ maxWidth: '400px', margin: '4rem auto', padding: '1.5rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-      <h1>Sign in to UpgradeGuard</h1>
-      {error && <div role="alert" style={{ color: '#b91c1c', marginBottom: '1rem' }}>{error}</div>}
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        <label>
-          Email
-          <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} style={{ width: '100%', padding: '0.5rem' }} />
-        </label>
-        <label>
-          Password
-          <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: '100%', padding: '0.5rem' }} />
-        </label>
-        <button type="submit" disabled={submitting} style={{ padding: '0.6rem', cursor: 'pointer' }}>
-          {submitting ? 'Signing in...' : 'Sign in'}
-        </button>
-      </form>
-      <p style={{ marginTop: '1rem', fontSize: '0.875rem' }}>
-        Need an account? <Link to="/register">Register</Link>
-      </p>
+    <div className="ug-auth-layout">
+      <div className="ug-auth-card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <span className="ug-brand-mark" aria-hidden="true">
+            UG
+          </span>
+          <div>
+            <h1>Sign in to UpgradeGuard</h1>
+            <p style={{ fontSize: '0.825rem', color: 'var(--ug-text-secondary)' }}>
+              Analyze Maven dependencies and upgrade risk safely
+            </p>
+          </div>
+        </div>
+
+        {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <Input
+            label="Email"
+            type="email"
+            required
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+          <Input
+            label="Password"
+            type="password"
+            required
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <Button type="submit" variant="primary" disabled={submitting}>
+            {submitting ? 'Signing in...' : 'Sign in'}
+          </Button>
+        </form>
+
+        <p style={{ fontSize: '0.875rem', color: 'var(--ug-text-secondary)', textAlign: 'center' }}>
+          Need an account? <Link to="/register">Register</Link>
+        </p>
+      </div>
     </div>
   );
 }

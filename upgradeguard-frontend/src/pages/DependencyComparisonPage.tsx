@@ -2,9 +2,29 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, ApiClientError } from '../api/client';
 import { DependencyDiffView } from '../components/comparison/DependencyDiffView';
+import {
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  EmptyState,
+  ErrorState,
+  Input,
+  LoadingState,
+  PageHeader,
+  Select,
+  type BadgeTone,
+} from '../components/ui';
 import type { DependencyDiffResponseDto, PaginationMeta, SnapshotSummaryDto } from '../types/api';
 
 const PAGE_SIZE = 50;
+
+function statusTone(status: string): BadgeTone {
+  if (status === 'COMPLETED') return 'success';
+  if (status === 'PARTIAL') return 'warning';
+  if (status === 'FAILED') return 'danger';
+  return 'unknown';
+}
 
 export function DependencyComparisonPage() {
   const { analysisId = '' } = useParams();
@@ -105,154 +125,124 @@ export function DependencyComparisonPage() {
   const graphHref = repositoryId
     ? `/analyses/${encodeURIComponent(analysisId)}/dependencies?repositoryId=${encodeURIComponent(repositoryId)}`
     : `/analyses/${encodeURIComponent(analysisId)}/dependencies`;
+  const impactHref = repositoryId
+    ? `/analyses/${encodeURIComponent(analysisId)}/impact?repositoryId=${encodeURIComponent(repositoryId)}`
+    : `/analyses/${encodeURIComponent(analysisId)}/impact`;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.5rem' }}>
-        <div>
-          <div style={{ display: 'flex', gap: '1rem', fontSize: '0.875rem' }}>
-            <Link to="/projects" style={{ color: '#2563eb' }}>
-              ← Back to Projects
-            </Link>
-            {analysisId && (
-              <Link to={graphHref} style={{ color: '#2563eb' }}>
-                View Baseline Graph
-              </Link>
-            )}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ug-space-5)' }}>
+      <PageHeader
+        title="Dependency Comparison"
+        eyebrow={
+          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+            <Link to="/projects">← Back to Projects</Link>
+            {analysisId && <Link to={graphHref}>View Baseline Graph</Link>}
+            {analysisId && <Link to={impactHref}>Impact &amp; Risk</Link>}
           </div>
-          <h1 style={{ margin: '0.25rem 0 0' }}>Dependency Comparison</h1>
-          <p style={{ margin: '0.25rem 0 0', fontSize: '0.875rem', color: '#475569' }}>
-            Baseline: <code>{analysisId || '—'}</code>
-            {diff && (
-              <>
-                {' '}
-                (<strong>{diff.baselineStatus}</strong>) → Candidate: <code>{diff.candidateAnalysisId}</code> (
-                <strong>{diff.candidateStatus}</strong>)
-              </>
-            )}
-          </p>
-        </div>
+        }
+        subtitle="Compare added, removed, and changed dependencies between two persisted Maven snapshots."
+      />
+
+      <div className="ug-compare-identities" aria-label="Compared snapshot identities">
+        <Card>
+          <CardBody style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+              <Badge tone="neutral">Baseline Snapshot</Badge>
+              {diff && <Badge tone={statusTone(diff.baselineStatus)}>{diff.baselineStatus}</Badge>}
+            </div>
+            <code style={{ wordBreak: 'break-all' }}>{analysisId || '—'}</code>
+          </CardBody>
+        </Card>
+        <Card>
+          <CardBody style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+              <Badge tone="primary">Candidate Snapshot</Badge>
+              {diff && <Badge tone={statusTone(diff.candidateStatus)}>{diff.candidateStatus}</Badge>}
+            </div>
+            <code style={{ wordBreak: 'break-all' }}>{diff?.candidateAnalysisId ?? (compareToParam || 'Not selected')}</code>
+          </CardBody>
+        </Card>
       </div>
 
-      <form
-        onSubmit={handleSubmit}
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '0.5rem',
-          alignItems: 'center',
-          padding: '0.75rem 1rem',
-          border: '1px solid #e2e8f0',
-          borderRadius: '8px',
-          background: '#f8fafc',
-        }}
-      >
-        {snapshots.length > 0 ? (
-          <>
-            <label htmlFor="baseline-select" style={{ fontSize: '0.875rem', fontWeight: 500 }}>
-              Baseline:
-            </label>
-            <select
-              id="baseline-select"
-              value={analysisId}
-              onChange={(e) => navigateToComparison(e.target.value, compareToParam)}
-            >
-              {snapshots.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.status} — {s.moduleCount}m / {s.nodeCount}n ({new Date(s.createdAt).toLocaleString()})
-                </option>
-              ))}
-            </select>
+      <Card>
+        <CardBody>
+          <form onSubmit={handleSubmit} className="ug-compare-form">
+            {snapshots.length > 0 ? (
+              <>
+                <div style={{ minWidth: '240px', flex: 1 }}>
+                  <Select
+                    id="baseline-select"
+                    label="Baseline"
+                    value={analysisId}
+                    onChange={(e) => navigateToComparison(e.target.value, compareToParam)}
+                  >
+                    {snapshots.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.status} — {s.moduleCount}m / {s.nodeCount}n ({new Date(s.createdAt).toLocaleString()})
+                      </option>
+                    ))}
+                  </Select>
+                </div>
 
-            <label htmlFor="candidate-select" style={{ fontSize: '0.875rem', fontWeight: 500 }}>
-              Compare to:
-            </label>
-            <select
-              id="candidate-select"
-              value={candidateInput}
-              onChange={(e) => {
-                setCandidateInput(e.target.value);
-                if (e.target.value) {
-                  navigateToComparison(analysisId, e.target.value);
-                }
-              }}
-            >
-              <option value="">Select candidate snapshot...</option>
-              {snapshots.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.status} — {s.moduleCount}m / {s.nodeCount}n ({new Date(s.createdAt).toLocaleString()})
-                </option>
-              ))}
-            </select>
-          </>
-        ) : (
-          <>
-            <label htmlFor="candidate-uuid" style={{ fontSize: '0.875rem', fontWeight: 500 }}>
-              Compare to snapshot ID:
-            </label>
-            <input
-              id="candidate-uuid"
-              type="text"
-              placeholder="Candidate snapshot UUID"
-              value={candidateInput}
-              onChange={(e) => setCandidateInput(e.target.value)}
-              style={{ minWidth: '280px', flex: 1 }}
-            />
-            <button type="submit">Compare</button>
-          </>
-        )}
+                <div style={{ minWidth: '240px', flex: 1 }}>
+                  <Select
+                    id="candidate-select"
+                    label="Compare to"
+                    value={candidateInput}
+                    onChange={(e) => {
+                      setCandidateInput(e.target.value);
+                      if (e.target.value) {
+                        navigateToComparison(analysisId, e.target.value);
+                      }
+                    }}
+                  >
+                    <option value="">Select candidate snapshot...</option>
+                    {snapshots.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.status} — {s.moduleCount}m / {s.nodeCount}n ({new Date(s.createdAt).toLocaleString()})
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ minWidth: '260px', flex: 1 }}>
+                  <Input
+                    id="candidate-uuid"
+                    label="Compare to snapshot ID"
+                    type="text"
+                    placeholder="Candidate snapshot UUID"
+                    value={candidateInput}
+                    onChange={(e) => setCandidateInput(e.target.value)}
+                  />
+                </div>
+                <Button variant="primary" type="submit">
+                  Compare
+                </Button>
+              </>
+            )}
 
-        {compareToParam && (
-          <button
-            type="button"
-            onClick={() => navigateToComparison(compareToParam, analysisId)}
-          >
-            Swap
-          </button>
-        )}
-      </form>
+            {compareToParam && (
+              <Button variant="secondary" onClick={() => navigateToComparison(compareToParam, analysisId)}>
+                Swap
+              </Button>
+            )}
+          </form>
+        </CardBody>
+      </Card>
 
       {!compareToParam && !loading && !error && (
-        <div
-          style={{
-            padding: '2rem',
-            border: '1px solid #e2e8f0',
-            borderRadius: '8px',
-            textAlign: 'center',
-            color: '#475569',
-          }}
-        >
-          Select or enter a second analysis snapshot to compare dependencies.
-        </div>
+        <EmptyState
+          title="Select a candidate snapshot"
+          description="Select or enter a second analysis snapshot to compare dependencies."
+        />
       )}
 
-      {loading && (
-        <div role="status" style={{ padding: '1.5rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-          Comparing dependency snapshots...
-        </div>
-      )}
+      {loading && <LoadingState message="Comparing dependency snapshots..." />}
 
       {!loading && error && (
-        <div
-          role="alert"
-          style={{
-            padding: '1rem',
-            border: '1px solid #fca5a5',
-            background: '#fef2f2',
-            color: '#b91c1c',
-            borderRadius: '8px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          <span>{error}</span>
-          {compareToParam && (
-            <button type="button" onClick={handleRetry}>
-              Retry
-            </button>
-          )}
-        </div>
+        <ErrorState message={error} onRetry={compareToParam ? handleRetry : undefined} />
       )}
 
       {!loading && !error && diff && (

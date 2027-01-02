@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiClientError } from '../api/client';
+import { Button, ErrorBanner, Input } from '../components/ui';
 import { useAuth } from '../context/useAuth';
 
 export function RegisterPage() {
@@ -27,29 +28,59 @@ export function RegisterPage() {
   };
 
   return (
-    <div style={{ maxWidth: '400px', margin: '4rem auto', padding: '1.5rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-      <h1>Create UpgradeGuard Account</h1>
-      {error && <div role="alert" style={{ color: '#b91c1c', marginBottom: '1rem' }}>{error}</div>}
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        <label>
-          Display Name
-          <input type="text" required maxLength={120} value={displayName} onChange={(e) => setDisplayName(e.target.value)} style={{ width: '100%', padding: '0.5rem' }} />
-        </label>
-        <label>
-          Email
-          <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} style={{ width: '100%', padding: '0.5rem' }} />
-        </label>
-        <label>
-          Password (min 12 characters)
-          <input type="password" required minLength={12} value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: '100%', padding: '0.5rem' }} />
-        </label>
-        <button type="submit" disabled={submitting} style={{ padding: '0.6rem', cursor: 'pointer' }}>
-          {submitting ? 'Creating account...' : 'Create account'}
-        </button>
-      </form>
-      <p style={{ marginTop: '1rem', fontSize: '0.875rem' }}>
-        Already have an account? <Link to="/login">Sign in</Link>
-      </p>
+    <div className="ug-auth-layout">
+      <div className="ug-auth-card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <span className="ug-brand-mark" aria-hidden="true">
+            UG
+          </span>
+          <div>
+            <h1>Create UpgradeGuard Account</h1>
+            <p style={{ fontSize: '0.825rem', color: 'var(--ug-text-secondary)' }}>
+              Connect your Maven repositories and track upgrade risk
+            </p>
+          </div>
+        </div>
+
+        {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <Input
+            label="Display Name"
+            type="text"
+            required
+            maxLength={120}
+            autoComplete="name"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+          />
+          <Input
+            label="Email"
+            type="email"
+            required
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+          <Input
+            label="Password"
+            type="password"
+            required
+            minLength={12}
+            autoComplete="new-password"
+            hint="Minimum 12 characters"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <Button type="submit" variant="primary" disabled={submitting}>
+            {submitting ? 'Creating account...' : 'Create account'}
+          </Button>
+        </form>
+
+        <p style={{ fontSize: '0.875rem', color: 'var(--ug-text-secondary)', textAlign: 'center' }}>
+          Already have an account? <Link to="/login">Sign in</Link>
+        </p>
+      </div>
     </div>
   );
 }

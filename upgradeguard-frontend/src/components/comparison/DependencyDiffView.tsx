@@ -1,5 +1,16 @@
 import { useMemo, useState } from 'react';
 import type { DependencyChangeDto, DependencyDiffResponseDto, PaginationMeta } from '../../types/api';
+import {
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  DataTable,
+  DataTableContainer,
+  EmptyState,
+  Input,
+  type BadgeTone,
+} from '../ui';
 
 type ChangeFilter = 'ALL' | 'ADDED' | 'REMOVED' | 'UPGRADED';
 
@@ -9,21 +20,17 @@ interface DependencyDiffViewProps {
   onPageChange: (nextPage: number) => void;
 }
 
-const BADGE_STYLES: Record<string, { background: string; color: string; border: string; label: string }> = {
-  ADDED: { background: '#ecfdf5', color: '#065f46', border: '#10b981', label: 'Added' },
-  REMOVED: { background: '#fef2f2', color: '#991b1b', border: '#ef4444', label: 'Removed' },
-  UPGRADED: { background: '#eff6ff', color: '#1e40af', border: '#3b82f6', label: 'Version change' },
-};
-
-function getBadgeStyle(changeType: string) {
-  return (
-    BADGE_STYLES[changeType] ?? {
-      background: '#f1f5f9',
-      color: '#334155',
-      border: '#94a3b8',
-      label: changeType,
-    }
-  );
+function getChangeBadge(changeType: string): { tone: BadgeTone; label: string } {
+  switch (changeType) {
+    case 'ADDED':
+      return { tone: 'success', label: 'Added' };
+    case 'REMOVED':
+      return { tone: 'danger', label: 'Removed' };
+    case 'UPGRADED':
+      return { tone: 'primary', label: 'Version change' };
+    default:
+      return { tone: 'unknown', label: changeType || 'UNKNOWN' };
+  }
 }
 
 function formatVersionTransition(change: DependencyChangeDto): string {
@@ -50,7 +57,8 @@ export function DependencyDiffView({ diff, pagination, onPageChange }: Dependenc
       if (!normalizedQuery) {
         return true;
       }
-      const haystack = `${change.groupId}:${change.artifactId} ${change.fromVersion ?? ''} ${change.toVersion ?? ''} ${change.changeType}`.toLowerCase();
+      const haystack =
+        `${change.groupId}:${change.artifactId} ${change.fromVersion ?? ''} ${change.toVersion ?? ''} ${change.changeType}`.toLowerCase();
       return haystack.includes(normalizedQuery);
     });
   }, [diff.changes, filter, normalizedQuery]);
@@ -59,147 +67,156 @@ export function DependencyDiffView({ diff, pagination, onPageChange }: Dependenc
   const currentPage = pagination?.page ?? 0;
   const totalPages = pagination?.totalPages ?? 1;
   const totalChanges = summary.addedCount + summary.removedCount + summary.upgradedCount;
+  const incompleteEvidence = diff.baselineStatus !== 'COMPLETED' || diff.candidateStatus !== 'COMPLETED';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-      <div
-        aria-label="Comparison summary"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-          gap: '0.75rem',
-        }}
-      >
-        <div style={{ padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid #10b981', background: '#ecfdf5' }}>
-          <div style={{ fontSize: '0.75rem', color: '#065f46', fontWeight: 600 }}>ADDED</div>
-          <div data-testid="summary-added" style={{ fontSize: '1.5rem', fontWeight: 700, color: '#065f46' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ug-space-4)' }}>
+      {incompleteEvidence && (
+        <div
+          role="status"
+          className="ug-banner"
+          style={{
+            background: 'var(--ug-warning-50)',
+            borderColor: 'var(--ug-warning-200)',
+            color: 'var(--ug-warning-700)',
+          }}
+        >
+          <span>
+            Incomplete or unverified snapshot evidence (baseline: <strong>{diff.baselineStatus || 'UNKNOWN'}</strong>,
+            candidate: <strong>{diff.candidateStatus || 'UNKNOWN'}</strong>). Do not treat these differences—or lack of
+            differences—as a confirmed safe result.
+          </span>
+        </div>
+      )}
+
+      <div className="ug-summary-grid" aria-label="Comparison summary">
+        <div
+          className="ug-summary-card"
+          style={{ borderColor: 'var(--ug-success-200)', background: 'var(--ug-success-50)' }}
+        >
+          <div className="ug-summary-label" style={{ color: 'var(--ug-success-700)' }}>
+            Added
+          </div>
+          <div data-testid="summary-added" className="ug-summary-value" style={{ color: 'var(--ug-success-700)' }}>
             {summary.addedCount}
           </div>
         </div>
-        <div style={{ padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid #ef4444', background: '#fef2f2' }}>
-          <div style={{ fontSize: '0.75rem', color: '#991b1b', fontWeight: 600 }}>REMOVED</div>
-          <div data-testid="summary-removed" style={{ fontSize: '1.5rem', fontWeight: 700, color: '#991b1b' }}>
+        <div
+          className="ug-summary-card"
+          style={{ borderColor: 'var(--ug-danger-200)', background: 'var(--ug-danger-50)' }}
+        >
+          <div className="ug-summary-label" style={{ color: 'var(--ug-danger-700)' }}>
+            Removed
+          </div>
+          <div data-testid="summary-removed" className="ug-summary-value" style={{ color: 'var(--ug-danger-700)' }}>
             {summary.removedCount}
           </div>
         </div>
-        <div style={{ padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid #3b82f6', background: '#eff6ff' }}>
-          <div style={{ fontSize: '0.75rem', color: '#1e40af', fontWeight: 600 }}>VERSION CHANGES</div>
-          <div data-testid="summary-upgraded" style={{ fontSize: '1.5rem', fontWeight: 700, color: '#1e40af' }}>
+        <div
+          className="ug-summary-card"
+          style={{ borderColor: 'var(--ug-primary-200)', background: 'var(--ug-primary-50)' }}
+        >
+          <div className="ug-summary-label" style={{ color: 'var(--ug-primary-700)' }}>
+            Version Changes
+          </div>
+          <div data-testid="summary-upgraded" className="ug-summary-value" style={{ color: 'var(--ug-primary-700)' }}>
             {summary.upgradedCount}
           </div>
         </div>
-        <div style={{ padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#f8fafc' }}>
-          <div style={{ fontSize: '0.75rem', color: '#475569', fontWeight: 600 }}>UNCHANGED</div>
-          <div data-testid="summary-unchanged" style={{ fontSize: '1.5rem', fontWeight: 700, color: '#334155' }}>
+        <div className="ug-summary-card">
+          <div className="ug-summary-label" style={{ color: 'var(--ug-text-secondary)' }}>
+            Unchanged
+          </div>
+          <div data-testid="summary-unchanged" className="ug-summary-value" style={{ color: 'var(--ug-text-primary)' }}>
             {summary.unchangedCount}
           </div>
         </div>
       </div>
 
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '0.75rem',
-          padding: '0.75rem 1rem',
-          border: '1px solid #e2e8f0',
-          borderRadius: '8px',
-          background: '#f8fafc',
-        }}
-      >
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }} role="group" aria-label="Filter by change type">
-          {(['ALL', 'ADDED', 'REMOVED', 'UPGRADED'] as ChangeFilter[]).map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={filter === option}
-              onClick={() => setFilter(option)}
-              style={{ fontWeight: filter === option ? 700 : 400 }}
-            >
-              {option === 'ALL' ? 'All changes' : getBadgeStyle(option).label}
-            </button>
-          ))}
-        </div>
+      <Card>
+        <CardBody className="ug-graph-toolbar">
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }} role="group" aria-label="Filter by change type">
+            {(['ALL', 'ADDED', 'REMOVED', 'UPGRADED'] as ChangeFilter[]).map((option) => (
+              <Button
+                key={option}
+                variant={filter === option ? 'primary' : 'secondary'}
+                size="sm"
+                aria-pressed={filter === option}
+                onClick={() => setFilter(option)}
+              >
+                {option === 'ALL' ? 'All changes' : getChangeBadge(option).label}
+              </Button>
+            ))}
+          </div>
 
-        <input
-          type="search"
-          aria-label="Filter dependency changes"
-          placeholder="Search group, artifact, or version..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          style={{ minWidth: '220px' }}
-        />
-      </div>
+          <div style={{ minWidth: '240px' }}>
+            <Input
+              type="search"
+              aria-label="Filter dependency changes"
+              placeholder="Search group, artifact, or version..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+        </CardBody>
+      </Card>
 
       {totalChanges === 0 ? (
-        <div
-          role="status"
-          style={{
-            padding: '2rem',
-            border: '1px solid #e2e8f0',
-            borderRadius: '8px',
-            textAlign: 'center',
-            color: '#475569',
-          }}
-        >
-          No dependency differences were found between these snapshots.
-          {summary.unchangedCount > 0 ? ` (${summary.unchangedCount} unchanged dependencies.)` : ''}
+        <div role="status">
+          <EmptyState
+            title={
+              incompleteEvidence
+                ? 'No differences detected in incomplete snapshots'
+                : 'No dependency differences were found between these snapshots.'
+            }
+            description={
+              incompleteEvidence
+                ? 'Because at least one snapshot is not COMPLETED, absence of reported differences does not confirm compatibility.'
+                : summary.unchangedCount > 0
+                  ? `${summary.unchangedCount} unchanged dependencies.`
+                  : undefined
+            }
+          />
         </div>
       ) : (
-        <div style={{ border: '1px solid #cbd5e1', borderRadius: '8px', overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
+        <DataTableContainer>
+          <DataTable>
             <thead>
-              <tr style={{ background: '#f1f5f9', textAlign: 'left' }}>
-                <th style={{ padding: '0.6rem 0.75rem' }}>Dependency</th>
-                <th style={{ padding: '0.6rem 0.75rem' }}>Change</th>
-                <th style={{ padding: '0.6rem 0.75rem' }}>From Version</th>
-                <th style={{ padding: '0.6rem 0.75rem' }}>To Version</th>
-                <th style={{ padding: '0.6rem 0.75rem' }}>Summary</th>
+              <tr>
+                <th>Dependency</th>
+                <th>Change</th>
+                <th>From Version</th>
+                <th>To Version</th>
+                <th>Transition</th>
               </tr>
             </thead>
             <tbody>
               {filteredChanges.length === 0 ? (
                 <tr>
-                  <td colSpan={5} style={{ padding: '1.5rem', textAlign: 'center', color: '#64748b' }}>
+                  <td colSpan={5} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--ug-text-muted)' }}>
                     No dependency changes match the current filter.
                   </td>
                 </tr>
               ) : (
                 filteredChanges.map((change, idx) => {
-                  const badge = getBadgeStyle(change.changeType);
+                  const badge = getChangeBadge(change.changeType);
                   return (
                     <tr
                       key={`${change.groupId}:${change.artifactId}:${change.changeType}:${change.fromVersion ?? ''}:${change.toVersion ?? ''}:${idx}`}
-                      style={{ borderTop: '1px solid #e2e8f0' }}
                     >
-                      <td style={{ padding: '0.6rem 0.75rem', fontWeight: 500 }}>
+                      <td style={{ fontWeight: 600 }}>
                         {change.groupId}:{change.artifactId}
                       </td>
-                      <td style={{ padding: '0.6rem 0.75rem' }}>
-                        <span
-                          style={{
-                            display: 'inline-block',
-                            padding: '0.15rem 0.5rem',
-                            borderRadius: '999px',
-                            fontSize: '0.75rem',
-                            fontWeight: 600,
-                            background: badge.background,
-                            color: badge.color,
-                            border: `1px solid ${badge.border}`,
-                          }}
-                        >
-                          {badge.label}
-                        </span>
+                      <td>
+                        <Badge tone={badge.tone}>{badge.label}</Badge>
                       </td>
-                      <td style={{ padding: '0.6rem 0.75rem', fontFamily: 'monospace' }}>
-                        {change.fromVersion ?? '—'}
+                      <td>
+                        <code>{change.fromVersion ?? '—'}</code>
                       </td>
-                      <td style={{ padding: '0.6rem 0.75rem', fontFamily: 'monospace' }}>
-                        {change.toVersion ?? '—'}
+                      <td>
+                        <code>{change.toVersion ?? '—'}</code>
                       </td>
-                      <td style={{ padding: '0.6rem 0.75rem', color: '#334155' }}>
+                      <td style={{ color: 'var(--ug-text-secondary)', fontFamily: 'var(--ug-font-mono)', fontSize: '0.8rem' }}>
                         {formatVersionTransition(change)}
                       </td>
                     </tr>
@@ -207,12 +224,12 @@ export function DependencyDiffView({ diff, pagination, onPageChange }: Dependenc
                 })
               )}
             </tbody>
-          </table>
-        </div>
+          </DataTable>
+        </DataTableContainer>
       )}
 
       {summary.unchangedCount > 0 && (
-        <p style={{ margin: 0, fontSize: '0.8rem', color: '#64748b' }}>
+        <p style={{ fontSize: '0.8rem', color: 'var(--ug-text-muted)' }}>
           The comparison API returns counts for unchanged dependencies ({summary.unchangedCount}) and compares
           dependencies per module internally; per-module labels and individual unchanged rows are not yet included in
           the <code>DependencyChangeDto</code> payload.
@@ -225,20 +242,22 @@ export function DependencyDiffView({ diff, pagination, onPageChange }: Dependenc
             Page {currentPage + 1} of {totalPages} ({pagination.totalElements} changes)
           </span>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               disabled={currentPage <= 0}
               onClick={() => onPageChange(currentPage - 1)}
             >
               Previous
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               disabled={currentPage + 1 >= totalPages}
               onClick={() => onPageChange(currentPage + 1)}
             >
               Next
-            </button>
+            </Button>
           </div>
         </div>
       )}

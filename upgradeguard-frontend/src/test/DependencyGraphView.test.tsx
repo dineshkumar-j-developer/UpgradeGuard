@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, setAccessToken } from '../api/client';
 import { DependencyGraphView } from '../components/graph/DependencyGraphView';
+import { DependencyGraphPage } from '../pages/DependencyGraphPage';
 import type { GraphEdgeDto, GraphNodeDto, ModuleSummaryDto, UpgradeCandidateDto } from '../types/api';
 
 const MODULES: ModuleSummaryDto[] = [
@@ -191,5 +193,76 @@ describe('DependencyGraphView', () => {
     expect((init.headers as Headers).get('Authorization')).toBe('Bearer jwt-token');
     expect(result.data.analysisId).toBe('snap-1');
     expect(result.pagination?.totalPages).toBe(3);
+  });
+});
+
+describe('DependencyGraphPage', () => {
+  it('renders error with retry and displays diagnostics enriched from repository snapshot', async () => {
+    const graphSpy = vi
+      .spyOn(api, 'getAnalysisDependencies')
+      .mockRejectedValueOnce(new Error('Temporary outage'))
+      .mockResolvedValueOnce({
+        data: {
+          analysisId: 'snap-1',
+          contextKey: 'baseline-jdk21',
+          status: 'PARTIAL',
+          complete: false,
+          modules: MODULES,
+          nodes: NODES,
+          edges: EDGES,
+        },
+        pagination: { page: 0, size: 50, totalElements: 3, totalPages: 1 },
+      });
+    vi.spyOn(api, 'getAnalysisUpgradeCandidates').mockResolvedValue({
+      analysisId: 'snap-1',
+      candidates: CANDIDATES,
+      diagnostics: [],
+    });
+    vi.spyOn(api, 'getSnapshotDetail').mockResolvedValue({
+      id: 'snap-1',
+      repositoryId: 'repo-1',
+      commitSha: 'abc',
+      contextKey: 'baseline-jdk21',
+      status: 'PARTIAL',
+      complete: false,
+      diagnosticsJson: '["Offline metadata warning"]',
+      createdAt: '2027-01-01T00:00:00Z',
+      modules: [
+        {
+          id: 'm1',
+          sourceFile: 'pom.xml',
+          moduleCoordinates: 'com.example:app:1.0.0',
+          complete: false,
+          nodes: [],
+          unresolvedJson: '["com.example:missing-lib:9.9.9"]',
+          conflictsJson: '["com.example:shared 1.0.0 vs 2.0.0"]',
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/analyses/snap-1/dependencies?repositoryId=repo-1']}>
+        <Routes>
+          <Route path="/analyses/:analysisId/dependencies" element={<DependencyGraphPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('Failed to load dependency graph.');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('PARTIAL')).toBeTruthy();
+      expect(screen.getByText(/Offline metadata warning/)).toBeTruthy();
+      expect(screen.getByText(/com\.example:missing-lib:9\.9\.9/)).toBeTruthy();
+      expect(screen.getByText(/com\.example:shared 1\.0\.0 vs 2\.0\.0/)).toBeTruthy();
+    });
+    expect(graphSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('link', { name: 'Compare with another snapshot' }).getAttribute('href')).toBe(
+      '/analyses/snap-1/compare?repositoryId=repo-1',
+    );
   });
 });

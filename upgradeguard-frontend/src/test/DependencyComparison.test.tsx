@@ -156,4 +156,49 @@ describe('DependencyDiffView', () => {
     });
     expect(diffSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('swaps baseline and candidate snapshots and preserves URL navigation', async () => {
+    const diffSpy = vi.spyOn(api, 'getAnalysisDiff').mockResolvedValue({
+      data: SAMPLE_DIFF,
+      pagination: { page: 0, size: 50, totalElements: 3, totalPages: 1 },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/analyses/snap-base/compare?compareTo=snap-cand']}>
+        <Routes>
+          <Route path="/analyses/:analysisId/compare" element={<DependencyComparisonPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('com.example:core-lib')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Swap' }));
+
+    await waitFor(() => {
+      expect(diffSpy).toHaveBeenCalledWith('snap-cand', 'snap-base', { page: 0, size: 50 });
+    });
+  });
+
+  it('warns explicitly when snapshot evidence is PARTIAL or UNKNOWN and never claims safe', () => {
+    render(
+      <DependencyDiffView
+        diff={{
+          ...SAMPLE_DIFF,
+          baselineStatus: 'PARTIAL',
+          candidateStatus: 'COMPLETED',
+          summary: { addedCount: 0, removedCount: 0, upgradedCount: 0, unchangedCount: 2 },
+          changes: [],
+        }}
+        pagination={{ page: 0, size: 50, totalElements: 0, totalPages: 0 }}
+        onPageChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Incomplete or unverified snapshot evidence/i)).toBeTruthy();
+    expect(screen.getByText(/No differences detected in incomplete snapshots/i)).toBeTruthy();
+    expect(screen.getByText(/does not confirm compatibility/i)).toBeTruthy();
+  });
 });

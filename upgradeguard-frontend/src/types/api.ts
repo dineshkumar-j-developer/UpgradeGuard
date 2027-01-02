@@ -208,3 +208,15 @@ export interface DependencyDiffResponseDto {
   summary: DiffSummaryDto;
   changes: DependencyChangeDto[];
 }
+
+export interface GitHubAuthorizeResponseDto {
+  authorizationUrl: string;
+}
+
+export interface GitHubGrantSummaryDto {
+  grantId: string;
+  githubInstallationId: number | null;
+  githubAccountLogin: string;
+  status: 'ACTIVE' | 'REVOKED' | 'EXPIRED' | string;
+  connectedAt: string;
+}

@@ -5,6 +5,8 @@ import type {
   DependencyGraphResponseDto,
   DiscoveryDto,
   ErrorEnvelope,
+  GitHubAuthorizeResponseDto,
+  GitHubGrantSummaryDto,
   PagedResponse,
   ProjectDto,
   RepositoryConnectionDto,
@@ -193,6 +195,12 @@ export const api = {
       `/analyses/${encodeURIComponent(analysisId)}/upgrade-candidates`,
     ),
 
+  discoverAnalysisUpgradeCandidates: (analysisId: string) =>
+    request<UpgradeCandidatesResponseDto>(
+      `/analyses/${encodeURIComponent(analysisId)}/upgrade-candidates/discover`,
+      { method: 'POST' },
+    ),
+
   getAnalysisDiff: async (
     baselineAnalysisId: string,
     compareToAnalysisId: string,
@@ -210,4 +218,20 @@ export const api = {
       pagination: envelope.meta?.pagination ?? null,
     };
   },
+
+  getGitHubAuthorizeUrl: () =>
+    request<GitHubAuthorizeResponseDto>('/github/authorize'),
+
+  completeGitHubCallback: (code: string, state: string, installationId?: string | null) => {
+    const params = new URLSearchParams();
+    params.set('code', code);
+    params.set('state', state);
+    if (installationId) {
+      params.set('installation_id', installationId);
+    }
+    return request<GitHubGrantSummaryDto>(`/github/callback?${params.toString()}`);
+  },
+
+  listGitHubInstallations: () =>
+    request<GitHubGrantSummaryDto[]>('/github/installations'),
 };

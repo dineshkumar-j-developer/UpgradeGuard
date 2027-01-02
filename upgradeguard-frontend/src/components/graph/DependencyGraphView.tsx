@@ -6,6 +6,17 @@ import type {
   PaginationMeta,
   UpgradeCandidateDto,
 } from '../../types/api';
+import {
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  DataTable,
+  DataTableContainer,
+  Input,
+  Select,
+} from '../ui';
 import { computeDeterministicGraphLayout, moduleNodeCompositeKey } from './graphLayout';
 
 export const LARGE_GRAPH_NODE_THRESHOLD = 60;
@@ -172,124 +183,107 @@ export function DependencyGraphView({
   const totalPages = pagination?.totalPages ?? 1;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '0.75rem',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0.75rem 1rem',
-          border: '1px solid #e2e8f0',
-          borderRadius: '8px',
-          background: '#f8fafc',
-        }}
-      >
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
-          <label htmlFor="module-filter" style={{ fontSize: '0.875rem', fontWeight: 500 }}>
-            Module:
-          </label>
-          <select
-            id="module-filter"
-            value={selectedModule}
-            onChange={(e) => {
-              setSelectedCompositeKey(null);
-              onModuleChange(e.target.value);
-            }}
-          >
-            <option value="">All modules ({modules.length})</option>
-            {modules.map((m) => (
-              <option key={m.sourceFile} value={m.sourceFile}>
-                {m.sourceFile} ({m.nodeCount} nodes)
-              </option>
-            ))}
-          </select>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ug-space-4)' }}>
+      <Card>
+        <CardBody style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ug-space-3)' }}>
+          <div className="ug-graph-toolbar">
+            <div className="ug-graph-controls">
+              <div style={{ minWidth: '210px' }}>
+                <Select
+                  id="module-filter"
+                  label="Module"
+                  value={selectedModule}
+                  onChange={(e) => {
+                    setSelectedCompositeKey(null);
+                    onModuleChange(e.target.value);
+                  }}
+                >
+                  <option value="">All modules ({modules.length})</option>
+                  {modules.map((m) => (
+                    <option key={m.sourceFile} value={m.sourceFile}>
+                      {m.sourceFile} ({m.nodeCount} nodes)
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div style={{ minWidth: '240px' }}>
+                <Input
+                  type="search"
+                  label="Filter dependencies"
+                  placeholder="Group, artifact, version..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
+            </div>
 
-          <input
-            type="search"
-            aria-label="Filter dependencies"
-            placeholder="Filter by group, artifact, version..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            style={{ minWidth: '220px' }}
-          />
-        </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+              <Button
+                variant={viewMode === 'graph' ? 'primary' : 'secondary'}
+                size="sm"
+                aria-pressed={viewMode === 'graph'}
+                onClick={() => setViewMode('graph')}
+              >
+                Graph
+              </Button>
+              <Button
+                variant={viewMode === 'table' ? 'primary' : 'secondary'}
+                size="sm"
+                aria-pressed={viewMode === 'table'}
+                onClick={() => setViewMode('table')}
+              >
+                Table
+              </Button>
+              {viewMode === 'graph' && (
+                <>
+                  <Button variant="secondary" size="sm" onClick={handleZoomOut} aria-label="Zoom out">
+                    −
+                  </Button>
+                  <span style={{ fontSize: '0.8rem', minWidth: '44px', textAlign: 'center', fontWeight: 600 }}>
+                    {Math.round(scale * 100)}%
+                  </span>
+                  <Button variant="secondary" size="sm" onClick={handleZoomIn} aria-label="Zoom in">
+                    +
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={handleFitView}>
+                    Fit view
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
 
-        <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-          <button
-            type="button"
-            aria-pressed={viewMode === 'graph'}
-            onClick={() => setViewMode('graph')}
-            style={{ fontWeight: viewMode === 'graph' ? 700 : 400 }}
-          >
-            Graph
-          </button>
-          <button
-            type="button"
-            aria-pressed={viewMode === 'table'}
-            onClick={() => setViewMode('table')}
-            style={{ fontWeight: viewMode === 'table' ? 700 : 400 }}
-          >
-            Table
-          </button>
-          {viewMode === 'graph' && (
-            <>
-              <button type="button" onClick={handleZoomOut} aria-label="Zoom out">
-                −
-              </button>
-              <span style={{ fontSize: '0.8rem', minWidth: '42px', textAlign: 'center' }}>
-                {Math.round(scale * 100)}%
-              </span>
-              <button type="button" onClick={handleZoomIn} aria-label="Zoom in">
-                +
-              </button>
-              <button type="button" onClick={handleFitView}>
-                Fit view
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', fontSize: '0.85rem', color: '#334155' }}>
-        <span>
-          <strong>Page nodes:</strong> {nodes.length}
-          {pagination ? ` / ${pagination.totalElements} total` : ''}
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-          <span style={{ width: 10, height: 10, borderRadius: 2, background: '#dbeafe', border: '1.5px solid #2563eb' }} />
-          Direct ({counts.direct})
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-          <span style={{ width: 10, height: 10, borderRadius: 2, background: '#f1f5f9', border: '1.5px solid #64748b' }} />
-          Transitive ({counts.transitive})
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-          <span style={{ width: 10, height: 10, borderRadius: 2, background: '#fef2f2', border: '1.5px dashed #dc2626' }} />
-          Unresolved ({counts.unresolved})
-        </span>
-      </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center', fontSize: '0.825rem' }}>
+            <Badge tone="neutral">
+              Page nodes: {nodes.length}
+              {pagination ? ` / ${pagination.totalElements} total` : ''}
+            </Badge>
+            <Badge tone="primary">Direct ({counts.direct})</Badge>
+            <Badge tone="neutral">Transitive ({counts.transitive})</Badge>
+            <Badge tone={counts.unresolved > 0 ? 'danger' : 'neutral'}>Unresolved ({counts.unresolved})</Badge>
+          </div>
+        </CardBody>
+      </Card>
 
       {isLargeGraph && (
         <div
           role="status"
+          className="ug-banner"
           style={{
-            padding: '0.65rem 1rem',
-            borderRadius: '6px',
-            background: '#fffbeb',
-            border: '1px solid #f59e0b',
-            color: '#92400e',
-            fontSize: '0.875rem',
+            background: 'var(--ug-warning-50)',
+            borderColor: 'var(--ug-warning-200)',
+            color: 'var(--ug-warning-700)',
           }}
         >
-          Large dependency graph detected ({pagination?.totalElements ?? nodes.length} total nodes). Showing page{' '}
-          {currentPage + 1} of {Math.max(1, totalPages)}. Filter by module or switch to the Table view for faster
-          inspection.
+          <span>
+            Large dependency graph detected ({pagination?.totalElements ?? nodes.length} total nodes). Showing page{' '}
+            {currentPage + 1} of {Math.max(1, totalPages)}. Filter by module or switch to the Table view for faster
+            inspection.
+          </span>
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: selectedNode ? '1fr 300px' : '1fr', gap: '1rem', alignItems: 'start' }}>
+      <div className={`ug-graph-layout${selectedNode ? '' : ' ug-graph-layout-single'}`}>
         {viewMode === 'graph' ? (
           <div
             data-testid="dependency-graph-canvas"
@@ -299,17 +293,18 @@ export function DependencyGraphView({
             onPointerUp={handlePointerUp}
             onPointerLeave={handlePointerUp}
             style={{
-              border: '1px solid #cbd5e1',
-              borderRadius: '8px',
-              background: '#ffffff',
+              border: '1px solid var(--ug-border-strong)',
+              borderRadius: 'var(--ug-radius-md)',
+              background: 'var(--ug-surface)',
+              boxShadow: 'var(--ug-shadow-sm)',
               overflow: 'auto',
-              minHeight: '380px',
-              maxHeight: '620px',
+              minHeight: '400px',
+              maxHeight: '640px',
               cursor: 'grab',
             }}
           >
             {filteredNodes.length === 0 ? (
-              <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
+              <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--ug-text-muted)' }}>
                 No dependencies match the current filter.
               </div>
             ) : (
@@ -458,23 +453,23 @@ export function DependencyGraphView({
             )}
           </div>
         ) : (
-          <div style={{ border: '1px solid #cbd5e1', borderRadius: '8px', overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
+          <DataTableContainer>
+            <DataTable>
               <thead>
-                <tr style={{ background: '#f1f5f9', textAlign: 'left' }}>
-                  <th style={{ padding: '0.5rem' }}>Coordinates</th>
-                  <th style={{ padding: '0.5rem' }}>Version</th>
-                  <th style={{ padding: '0.5rem' }}>Module</th>
-                  <th style={{ padding: '0.5rem' }}>Type</th>
-                  <th style={{ padding: '0.5rem' }}>Scope</th>
-                  <th style={{ padding: '0.5rem' }}>Depth</th>
-                  <th style={{ padding: '0.5rem' }}>Status</th>
+                <tr>
+                  <th>Coordinates</th>
+                  <th>Version</th>
+                  <th>Module</th>
+                  <th>Type</th>
+                  <th>Scope</th>
+                  <th>Depth</th>
+                  <th>Status</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredNodes.length === 0 ? (
                   <tr>
-                    <td colSpan={7} style={{ padding: '1.5rem', textAlign: 'center', color: '#64748b' }}>
+                    <td colSpan={7} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--ug-text-muted)' }}>
                       No dependencies match the current filter.
                     </td>
                   </tr>
@@ -488,125 +483,127 @@ export function DependencyGraphView({
                         onClick={() => setSelectedCompositeKey(key)}
                         style={{
                           cursor: 'pointer',
-                          background: isSelected ? '#eff6ff' : 'transparent',
-                          borderTop: '1px solid #e2e8f0',
+                          background: isSelected ? 'var(--ug-primary-50)' : undefined,
                         }}
                       >
-                        <td style={{ padding: '0.5rem', fontWeight: 500 }}>
+                        <td style={{ fontWeight: 500 }}>
                           {node.groupId}:{node.artifactId}
                         </td>
-                        <td style={{ padding: '0.5rem' }}>{node.version ?? '—'}</td>
-                        <td style={{ padding: '0.5rem' }}>{node.moduleSourceFile}</td>
-                        <td style={{ padding: '0.5rem' }}>{node.direct ? 'Direct' : 'Transitive'}</td>
-                        <td style={{ padding: '0.5rem' }}>{node.scope ?? '—'}</td>
-                        <td style={{ padding: '0.5rem' }}>{node.depth}</td>
-                        <td style={{ padding: '0.5rem', color: node.resolutionStatus === 'UNRESOLVED' ? '#b91c1c' : '#15803d' }}>
-                          {node.resolutionStatus}
+                        <td>
+                          <code>{node.version ?? '—'}</code>
+                        </td>
+                        <td>{node.moduleSourceFile}</td>
+                        <td>
+                          <Badge tone={node.direct ? 'primary' : 'neutral'}>
+                            {node.direct ? 'Direct' : 'Transitive'}
+                          </Badge>
+                        </td>
+                        <td>{node.scope ?? '—'}</td>
+                        <td>{node.depth}</td>
+                        <td>
+                          <Badge tone={node.resolutionStatus === 'UNRESOLVED' ? 'danger' : 'success'}>
+                            {node.resolutionStatus}
+                          </Badge>
                         </td>
                       </tr>
                     );
                   })
                 )}
               </tbody>
-            </table>
-          </div>
+            </DataTable>
+          </DataTableContainer>
         )}
 
         {selectedNode && (
-          <aside
-            aria-label="Selected dependency details"
-            style={{
-              border: '1px solid #cbd5e1',
-              borderRadius: '8px',
-              padding: '1rem',
-              background: '#f8fafc',
-              fontSize: '0.85rem',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.5rem',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ margin: 0, fontSize: '0.95rem' }}>Dependency Details</h3>
-              <button type="button" onClick={() => setSelectedCompositeKey(null)} aria-label="Close details">
-                ×
-              </button>
-            </div>
-            <div>
-              <strong>Coordinates:</strong> {selectedNode.groupId}:{selectedNode.artifactId}
-            </div>
-            <div>
-              <strong>Version:</strong> {selectedNode.version ?? '—'}
-            </div>
-            <div>
-              <strong>Module:</strong> {selectedNode.moduleSourceFile}
-            </div>
-            <div>
-              <strong>Type:</strong> {selectedNode.direct ? 'Direct' : 'Transitive'} (depth {selectedNode.depth})
-            </div>
-            <div>
-              <strong>Scope:</strong> {selectedNode.scope ?? '—'}
-              {selectedNode.optional ? ' (optional)' : ''}
-            </div>
-            <div>
-              <strong>Packaging / Classifier:</strong> {selectedNode.packaging ?? '—'} / {selectedNode.classifier || '—'}
-            </div>
-            <div>
-              <strong>Status:</strong>{' '}
-              <span style={{ color: selectedNode.resolutionStatus === 'UNRESOLVED' ? '#b91c1c' : '#15803d', fontWeight: 600 }}>
-                {selectedNode.resolutionStatus}
-              </span>
-            </div>
-            <div style={{ wordBreak: 'break-all', fontSize: '0.75rem', color: '#64748b' }}>
-              <strong>Node key:</strong> {selectedNode.nodeKey}
-            </div>
-
-            {matchingCandidate && (
-              <div
-                style={{
-                  marginTop: '0.25rem',
-                  padding: '0.5rem',
-                  borderRadius: '6px',
-                  background: '#ecfdf5',
-                  border: '1px solid #10b981',
-                }}
-              >
-                <strong>Upgrade available ({matchingCandidate.updateType}):</strong>{' '}
-                {matchingCandidate.currentVersion} → {matchingCandidate.candidateVersion}
-                <div style={{ fontSize: '0.75rem', color: '#065f46', marginTop: '0.25rem' }}>
-                  {matchingCandidate.rationale}
+          <aside aria-label="Selected dependency details">
+            <Card>
+              <CardHeader>
+                <h3>Dependency Details</h3>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSelectedCompositeKey(null)}
+                  aria-label="Close details"
+                >
+                  ×
+                </Button>
+              </CardHeader>
+              <CardBody style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', fontSize: '0.85rem' }}>
+                <div>
+                  <strong>Coordinates:</strong> {selectedNode.groupId}:{selectedNode.artifactId}
                 </div>
-              </div>
-            )}
+                <div>
+                  <strong>Version:</strong> <code>{selectedNode.version ?? '—'}</code>
+                </div>
+                <div>
+                  <strong>Module:</strong> <code>{selectedNode.moduleSourceFile}</code>
+                </div>
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <Badge tone={selectedNode.direct ? 'primary' : 'neutral'}>
+                    {selectedNode.direct ? 'Direct' : 'Transitive'} · depth {selectedNode.depth}
+                  </Badge>
+                  <Badge tone={selectedNode.resolutionStatus === 'UNRESOLVED' ? 'danger' : 'success'}>
+                    {selectedNode.resolutionStatus}
+                  </Badge>
+                </div>
+                <div>
+                  <strong>Scope:</strong> {selectedNode.scope ?? '—'}
+                  {selectedNode.optional ? ' (optional)' : ''}
+                </div>
+                <div>
+                  <strong>Packaging / Classifier:</strong> {selectedNode.packaging ?? '—'} / {selectedNode.classifier || '—'}
+                </div>
+                <div style={{ wordBreak: 'break-all', fontSize: '0.75rem', color: 'var(--ug-text-muted)' }}>
+                  <strong>Node key:</strong> {selectedNode.nodeKey}
+                </div>
 
-            <div>
-              <strong>Incoming edges ({incomingEdges.length}):</strong>
-              {incomingEdges.length === 0 ? (
-                <div style={{ color: '#64748b' }}>None on this page</div>
-              ) : (
-                <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.1rem' }}>
-                  {incomingEdges.map((e, idx) => (
-                    <li key={idx} style={{ wordBreak: 'break-all' }}>
-                      {e.fromNodeKey}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <div>
-              <strong>Outgoing edges ({outgoingEdges.length}):</strong>
-              {outgoingEdges.length === 0 ? (
-                <div style={{ color: '#64748b' }}>None on this page</div>
-              ) : (
-                <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.1rem' }}>
-                  {outgoingEdges.map((e, idx) => (
-                    <li key={idx} style={{ wordBreak: 'break-all' }}>
-                      {e.toNodeKey}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+                {matchingCandidate && (
+                  <div
+                    style={{
+                      padding: '0.6rem',
+                      borderRadius: 'var(--ug-radius-sm)',
+                      background: 'var(--ug-success-50)',
+                      border: '1px solid var(--ug-success-200)',
+                    }}
+                  >
+                    <strong>Upgrade available ({matchingCandidate.updateType}):</strong>{' '}
+                    {matchingCandidate.currentVersion} → {matchingCandidate.candidateVersion}
+                    <div style={{ fontSize: '0.75rem', color: 'var(--ug-success-700)', marginTop: '0.25rem' }}>
+                      {matchingCandidate.rationale}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <strong>Incoming edges ({incomingEdges.length}):</strong>
+                  {incomingEdges.length === 0 ? (
+                    <div style={{ color: 'var(--ug-text-muted)' }}>None on this page</div>
+                  ) : (
+                    <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.1rem' }}>
+                      {incomingEdges.map((e, idx) => (
+                        <li key={idx} style={{ wordBreak: 'break-all' }}>
+                          {e.fromNodeKey}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div>
+                  <strong>Outgoing edges ({outgoingEdges.length}):</strong>
+                  {outgoingEdges.length === 0 ? (
+                    <div style={{ color: 'var(--ug-text-muted)' }}>None on this page</div>
+                  ) : (
+                    <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.1rem' }}>
+                      {outgoingEdges.map((e, idx) => (
+                        <li key={idx} style={{ wordBreak: 'break-all' }}>
+                          {e.toNodeKey}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </CardBody>
+            </Card>
           </aside>
         )}
       </div>
@@ -617,8 +614,9 @@ export function DependencyGraphView({
             Page {currentPage + 1} of {totalPages} ({pagination.totalElements} dependencies)
           </span>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               disabled={currentPage <= 0}
               onClick={() => {
                 setSelectedCompositeKey(null);
@@ -626,9 +624,10 @@ export function DependencyGraphView({
               }}
             >
               Previous
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               disabled={currentPage + 1 >= totalPages}
               onClick={() => {
                 setSelectedCompositeKey(null);
@@ -636,7 +635,7 @@ export function DependencyGraphView({
               }}
             >
               Next
-            </button>
+            </Button>
           </div>
         </div>
       )}
